@@ -1908,6 +1908,53 @@ fn fiber0d_needs_the_software_revision_string_and_report_map() {
     let mut other = map.clone();
     other[0] ^= 1;
     assert_eq!(select_ble_voice_protocol(&fp("FIBER0D_U_R01_592_34516", other)), None);
+
+    // Issue #18 (`XFRSD806_B304_1301_R01_11477`): Report ID 3 Consumer Control max is 0x029C
+    // instead of 0x03FF (4 bytes different), while F8/FC/F9 vendor voice reports are identical.
+    let issue18_map = hex_bytes(
+        "05010906a1018501050719e029e71500250175019508810295017508810195057501050819012905910295017503910195067508150025ff0507190029ff8100c0050c0901a101850319002a9c021500269c02950175108100c0050c0901a101850495147508150025ff8100c0050c0901a10185fc95147508150026ff008100c0050c0901a10185f895147508150026ff008100c0050c0901a10185f995017508150026ff008100c0",
+    );
+    assert_eq!(
+        remotehub_core::protocols::sha256_hex(&issue18_map),
+        "e368292bcebb0f13ee1bbc39087aac3654658e7829390a7fc535d455cdb2acff"
+    );
+    assert_eq!(
+        select_ble_voice_protocol(&fp("XFRSD806_B304_1301_R01_11477", issue18_map.clone())),
+        Some(VoiceProtocolId::Fiber0d)
+    );
+    // Future 0416:0300 firmware with a different Consumer Control range still matches structurally
+    // as long as Keyboard/Consumer collections + F8(20B)/FC(20B)/F9(1B) remain intact.
+    let future_map = hex_bytes(
+        "05010906a1018501050719e029e71500250175019508810295017508810195057501050819012905910295017503910195067508150025ff0507190029ff8100c0050c0901a101850319002a80021500268002950175108100c0050c0901a101850495147508150025ff8100c0050c0901a10185fc95147508150026ff008100c0050c0901a10185f895147508150026ff008100c0050c0901a10185f995017508150026ff008100c0",
+    );
+    assert_eq!(
+        select_ble_voice_protocol(&fp("CMIOT0B_B304_TEST", future_map)),
+        Some(VoiceProtocolId::Fiber0d)
+    );
+    // Dropping the 0xFC audio report breaks structural matching even with a valid firmware string.
+    let no_fc_map = hex_bytes(
+        "05010906a1018501050719e029e71500250175019508810295017508810195057501050819012905910295017503910195067508150025ff0507190029ff8100c0050c0901a101850319002a9c021500269c02950175108100c0050c0901a10185f895147508150026ff008100c0050c0901a10185f995017508150026ff008100c0",
+    );
+    assert_eq!(select_ble_voice_protocol(&fp("XFRSD806_B304_1301_R01_11477", no_fc_map)), None);
+
+    // Fiber0dSession initializes cleanly for Issue #18 and handles F8 press/release commands.
+    let mut session = remotehub_core::protocols::Fiber0dSession::new(
+        "XFRSD806_B304_1301_R01_11477",
+        &issue18_map,
+        true,
+    )
+    .expect("Issue #18 firmware must open Fiber0dSession");
+    let mut press = [0u8; 20];
+    press[0] = 0x82;
+    press[1] = 0x03;
+    press[2] = 0x01;
+    let ev_down = session.feed(0xF8, &press);
+    assert_eq!(ev_down.commands, vec![vec![0x01]]);
+    let mut release = [0u8; 20];
+    release[0] = 0x82;
+    release[1] = 0x03;
+    let ev_up = session.feed(0xF8, &release);
+    assert_eq!(ev_up.commands, vec![vec![0x00]]);
 }
 
 fn hex_bytes(hex: &str) -> Vec<u8> {

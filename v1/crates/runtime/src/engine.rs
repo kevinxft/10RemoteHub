@@ -165,6 +165,59 @@ const KNOWN_CHAT_APPS: &[&str] = &[
     "exe:wxwork.exe",
 ];
 
+/// Match Windows `exe:` app IDs across Electron / auto-updating launcher vs window-process
+/// naming (`exe:workbuddy.exe` <-> `exe:workbuddy-app.exe`) and known WeChat renames
+/// (`exe:wechat.exe` <-> `exe:weixin.exe`), used only as a fallback when no exact app ID matches.
+pub fn exe_app_id_alias_matches(configured: &str, live_fg: &str) -> bool {
+    let parse_exe = |raw: &str| -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.len() < 8 || !trimmed[..4].eq_ignore_ascii_case("exe:") {
+            return None;
+        }
+        let name = trimmed[4..].trim().to_ascii_lowercase();
+        (name.ends_with(".exe") && name.len() > 4).then_some(name)
+    };
+    let (Some(a), Some(b)) = (parse_exe(configured), parse_exe(live_fg)) else {
+        return false;
+    };
+    if a == b {
+        return true;
+    }
+    if matches!(
+        (a.as_str(), b.as_str()),
+        ("wechat.exe", "weixin.exe") | ("weixin.exe", "wechat.exe")
+    ) {
+        return true;
+    }
+    fn strip_app(name: &str) -> Option<&str> {
+        let stem = name.strip_suffix(".exe")?;
+        let base = stem.strip_suffix("-app").unwrap_or(stem);
+        if base.is_empty()
+            || matches!(
+                base,
+                "app"
+                    | "helper"
+                    | "launcher"
+                    | "update"
+                    | "updater"
+                    | "setup"
+                    | "electron"
+                    | "chrome"
+                    | "runtime"
+                    | "service"
+                    | "client"
+                    | "desktop"
+                    | "main"
+            )
+        {
+            return None;
+        }
+        Some(base)
+    }
+    (a.ends_with("-app.exe") || b.ends_with("-app.exe"))
+        && strip_app(&a).zip(strip_app(&b)).is_some_and(|(x, y)| x == y)
+}
+
 pub fn is_known_chat_app(app_id: &str) -> bool {
     let low = app_id.trim().to_ascii_lowercase();
     KNOWN_CHAT_APPS.iter().any(|&c| c == low)
@@ -1371,11 +1424,7 @@ impl RuntimeEngine {
             return None;
         }
         if !self.chat_focus.apps.is_empty() {
-            let (_, entry) = self
-                .chat_focus
-                .apps
-                .iter()
-                .find(|(k, e)| e.enabled && k.eq_ignore_ascii_case(&fg))?;
+            let entry = self.find_enabled_chat_focus_entry(&fg)?;
             if entry.mode == "manual" {
                 return entry.spec.clone().map(|s| (Some(fg.clone()), Some(s)));
             }
@@ -1406,6 +1455,29 @@ impl RuntimeEngine {
         }
     }
 
+    /// Resolve a `chat-focus` whitelist entry for live foreground `fg`:
+    /// exact case-insensitive key always takes precedence (including an explicit `enabled=false`),
+    /// falling back to Electron `exe:<name>.exe` <-> `exe:<name>-app.exe` / WeChat aliases only
+    /// when no exact entry is configured.
+    fn find_enabled_chat_focus_entry(
+        &self,
+        fg: &str,
+    ) -> Option<&crate::ChatFocusAppEntry> {
+        if let Some((_, exact)) = self
+            .chat_focus
+            .apps
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(fg))
+        {
+            return exact.enabled.then_some(exact);
+        }
+        self.chat_focus
+            .apps
+            .iter()
+            .find(|(k, e)| e.enabled && exe_app_id_alias_matches(k, fg))
+            .map(|(_, e)| e)
+    }
+
     /// 「翻页键滚动聊天记录」 target: the front app when it is set up for chat focus with page
     /// scrolling on, with its learned history area and composer.
     fn chat_history_target(
@@ -1414,13 +1486,12 @@ impl RuntimeEngine {
     ) -> Option<(String, Option<remotehub_core::model::UiElementSpec>, Option<remotehub_core::model::UiElementSpec>)> {
         let fg = platform.foreground_app_id()?;
         let fg = fg.trim();
-        let (app, entry) = self
-            .chat_focus
-            .apps
-            .iter()
-            .find(|(k, e)| e.enabled && e.page_scroll && k.eq_ignore_ascii_case(fg))?;
+        let entry = self.find_enabled_chat_focus_entry(fg)?;
+        if !entry.page_scroll {
+            return None;
+        }
         let composer = (entry.mode == "manual").then(|| entry.spec.clone()).flatten();
-        Some((app.clone(), entry.history_spec.clone(), composer))
+        Some((fg.to_string(), entry.history_spec.clone(), composer))
     }
 
     pub fn sync_suppression(&mut self, platform: &dyn PlatformBackend) {
@@ -2171,10 +2242,17 @@ impl RuntimeEngine {
             return None;
         }
         let fg = self.foreground_app.as_deref()?;
+        if let Some(exact) = profile
+            .app_layers
+            .iter()
+            .find(|l| l.app_id.eq_ignore_ascii_case(fg))
+        {
+            return exact.enabled.then_some(exact);
+        }
         profile
             .app_layers
             .iter()
-            .find(|l| l.enabled && l.app_id.eq_ignore_ascii_case(fg))
+            .find(|l| l.enabled && exe_app_id_alias_matches(&l.app_id, fg))
     }
 
     fn handle_key_trigger(
@@ -3515,6 +3593,88 @@ mod tests {
         );
         assert!(eng.status.keys_ready());
         assert_eq!(eng.status.source_id, "macos:iohid");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn electron_app_id_alias_matches_chat_focus_history_and_layers() {
+        assert!(exe_app_id_alias_matches("exe:workbuddy.exe", "exe:workbuddy-app.exe"));
+        assert!(exe_app_id_alias_matches("exe:WorkBuddy-app.exe", "exe:workbuddy.exe"));
+        assert!(exe_app_id_alias_matches("exe:wechat.exe", "exe:Weixin.exe"));
+        assert!(!exe_app_id_alias_matches("exe:workbuddy.exe", "exe:other-app.exe"));
+        assert!(!exe_app_id_alias_matches("exe:app.exe", "exe:app-app.exe"));
+        assert!(!exe_app_id_alias_matches("com.workbuddy.app", "exe:workbuddy-app.exe"));
+
+        let tmp = std::env::temp_dir().join(format!("rh-electron-alias-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let mut eng = RuntimeEngine::new(tmp.clone(), None);
+        eng.chat_focus.enabled = true;
+        eng.chat_focus.apps.insert(
+            "exe:workbuddy.exe".into(),
+            crate::ChatFocusAppEntry {
+                name: "WorkBuddy".into(),
+                mode: "auto".into(),
+                enabled: true,
+                spec: None,
+                locator: None,
+                history_spec: None,
+                page_scroll: true,
+            },
+        );
+        // Live foreground is `exe:workbuddy-app.exe` -> matches launcher entry `exe:workbuddy.exe`.
+        let matched = eng
+            .find_enabled_chat_focus_entry("exe:workbuddy-app.exe")
+            .expect("launcher whitelist entry should match Electron *-app.exe foreground");
+        assert!(matched.page_scroll);
+
+        // An explicit exact entry with `enabled = false` overrides alias fallback.
+        eng.chat_focus.apps.insert(
+            "exe:workbuddy-app.exe".into(),
+            crate::ChatFocusAppEntry {
+                name: "WorkBuddy".into(),
+                mode: "auto".into(),
+                enabled: false,
+                spec: None,
+                locator: None,
+                history_spec: None,
+                page_scroll: false,
+            },
+        );
+        assert!(eng.find_enabled_chat_focus_entry("exe:workbuddy-app.exe").is_none());
+
+        // AppLayer also falls back to Electron `-app.exe` when no exact layer exists.
+        let mut voice = VoiceConfig::default();
+        voice.app_layers_enabled = true;
+        let profile = Profile {
+            id: "p1".into(),
+            name: "默认".into(),
+            vendor: 0x620A,
+            product: 0x0407,
+            image: String::new(),
+            version: 1,
+            buttons: Vec::new(),
+            app_layers: vec![AppLayer {
+                id: "wb".into(),
+                app_id: "exe:workbuddy.exe".into(),
+                name: "WorkBuddy".into(),
+                enabled: true,
+                overrides: BTreeMap::new(),
+            }],
+        };
+        let remote = Remote {
+            id: "r1".into(),
+            name: "测试遥控器".into(),
+            connections: Vec::new(),
+            voice_protocol: None,
+            active_profile_id: "p1".into(),
+            voice,
+            profiles: vec![profile.clone()],
+        };
+        eng.foreground_app = Some("exe:workbuddy-app.exe".into());
+        let layer = eng
+            .active_app_layer(&remote, &profile)
+            .expect("app layer configured for launcher exe should activate on *-app.exe");
+        assert_eq!(layer.id, "wb");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

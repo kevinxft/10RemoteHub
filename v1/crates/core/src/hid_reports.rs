@@ -214,6 +214,11 @@ impl HidReports {
         self.previous.clear();
     }
 
+    /// Declared bit length of an input report ID from the parsed HID Report Map.
+    pub fn input_report_bits(&self, report_id: u8) -> Option<usize> {
+        self.offsets.get(&report_id).copied()
+    }
+
     pub fn decode(&mut self, packet: &[u8]) -> Result<Vec<(String, bool)>, HidError> {
         if packet.is_empty() {
             return Ok(Vec::new());

@@ -4,6 +4,14 @@
 
 ---
 
+## [1.0.0-alpha.61] - 2026-12-08（测试版）
+
+- **桌面端遥控器画布支持多手势分行展示（PR #17 + 双语适配，macOS / Windows / Linux）**：为每个已配动作的按键单独展示 `单击 / 双击 / 长按`（英文 `Tap / 2× / Hold`）低饱和微标签与动作内容，多手势卡片按行数自动排布防重叠，告别旧版拼在一行被省略号截断的问题。
+- **修复 Windows Electron 应用「打开/收起」与应用聚焦进程名错配（Issue #16，Windows）**：针对启动器 exe 与实际窗口进程名不一致的应用（如 `WorkBuddy.exe` 与 `versions\*\WorkBuddy-app.exe`），在 `toggle_app` 窗口查找（含托盘恢复）增加同安装目录及 `*-app.exe` 变体匹配，并在聊天输入框自动聚焦、聊天记录翻页和应用层切换中兼容 `exe:<名>.exe` ↔ `exe:<名>-app.exe` 与 `wechat.exe` ↔ `weixin.exe` 双向回退匹配。
+- **兼容 `0416:0300` 新固件的 `FIBER0D` 语音协议（Issue #18，macOS / Windows / Linux）**：纳入新固件 `XFRSD806_B304_1301_R01_11477`（Report Map 仅 Consumer Control 上限 4 字节差异），并增加基于键盘/消费控制集合与 `0xF8`（20B）/ `0xFC`（20B）/ `0xF9`（1B）语音报告结构的通用 `FIBER0D` 判定；等待提交者实机验证 `FB` 开流与 `FC` 语音回传。
+
+---
+
 ## [1.0.0-alpha.60] - 2026-12-08（测试版）
 
 ### 谷歌遥控器原厂款 `0x0110` 适配

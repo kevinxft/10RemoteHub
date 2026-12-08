@@ -17,8 +17,15 @@ pub const FIBER0D_PAIR: (u16, u16) = (0x0416, 0x0300);
 pub const FIBER0D_VERIFIED_FIRMWARE: &str = "FIBER0D_U_R01_592_34516";
 pub const FIBER0D_REPORT_MAP_SHA256: &str =
     "733334cbea2e5bd20b281552735c580b8e3aae1987001eb08c7be841581000a3";
+pub const FIBER0D_KNOWN_REPORT_MAP_SHA256S: [&str; 2] = [
+    FIBER0D_REPORT_MAP_SHA256,
+    // Issue #18 (`XFRSD806_B304_1301_R01_11477`): identical to the verified map except
+    // Consumer Control Report ID 3 Usage/Logical Maximum is 0x029C instead of 0x03FF.
+    "e368292bcebb0f13ee1bbc39087aac3654658e7829390a7fc535d455cdb2acff",
+];
 pub const FIBER0D_VOICE_COMMAND_REPORT: u8 = 0xFB;
 pub const FIBER0D_VOICE_KEY_REPORT: u8 = 0xF8;
+pub const FIBER0D_VOICE_STATUS_REPORT: u8 = 0xF9;
 pub const FIBER0D_VOICE_FRAME_REPORT: u8 = 0xFC;
 pub const FIBER0D_VOICE_KEY_USAGE: &str = "hid:7:234";
 pub const FIBER0D_VOICE_TAIL_MS: u64 = 80;
@@ -226,11 +233,41 @@ pub fn sha256_hex(data: &[u8]) -> String {
     out
 }
 
-/// The verified `0416:0300` unit: its Software Revision String (0x2A28, NUL padding removed)
-/// and its HID report map must both match. Its Firmware Revision String (0x2A26) only says
-/// "BLE5.0", so reading that one instead never matches.
+/// Structural signature of the `0416:0300` FIBER0D BLE HID Report Map:
+/// Keyboard (1, 6) and Consumer Control (12, 1) collections alongside the dedicated
+/// 20-byte voice-key (`0xF8`), 20-byte G.722.1 audio-frame (`0xFC`), and 1-byte
+/// status (`0xF9`) vendor input reports.
+pub fn has_fiber0d_report_structure(report_map: &[u8]) -> bool {
+    let Ok(hid) = HidReports::parse(report_map) else {
+        return false;
+    };
+    hid.has_ids
+        && hid.collections.contains(&(1, 6))
+        && hid.collections.contains(&(12, 1))
+        && hid.input_report_bits(FIBER0D_VOICE_KEY_REPORT) == Some(20 * 8)
+        && hid.input_report_bits(FIBER0D_VOICE_FRAME_REPORT) == Some(20 * 8)
+        && hid.input_report_bits(FIBER0D_VOICE_STATUS_REPORT) == Some(8)
+}
+
+fn is_fiber0d_software_revision(firmware: &str) -> bool {
+    let fw = firmware.trim();
+    // Firmware Revision String (0x2A26) only reports "BLE5.0", whereas Software Revision
+    // String (0x2A28) carries the real build identifier (e.g. `FIBER0D_U_R01_592_34516`,
+    // `XFRSD806_B304_1301_R01_11477`).
+    fw.len() >= 8 && !fw.eq_ignore_ascii_case("BLE5.0") && fw.contains('_')
+}
+
+/// Match verified and structurally compatible `0416:0300` FIBER0D firmware variants:
+/// requires a real Software Revision String (0x2A28, not generic `"BLE5.0"`) plus either
+/// a known verified Report Map hash or the exact FIBER0D vendor voice report layout
+/// (`0xF8` 20B + `0xFC` 20B + `0xF9` 1B alongside Keyboard/Consumer collections).
 pub fn is_verified_fiber0d(firmware: &str, report_map: &[u8]) -> bool {
-    firmware == FIBER0D_VERIFIED_FIRMWARE && sha256_hex(report_map) == FIBER0D_REPORT_MAP_SHA256
+    if !is_fiber0d_software_revision(firmware) {
+        return false;
+    }
+    let hash = sha256_hex(report_map);
+    FIBER0D_KNOWN_REPORT_MAP_SHA256S.contains(&hash.as_str())
+        || has_fiber0d_report_structure(report_map)
 }
 
 /// Pad a USB `0416:0602` vendor command prefix to a 64-byte interrupt OUT frame.

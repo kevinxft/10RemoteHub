@@ -129,13 +129,69 @@ fn exe_alias_basename(exe_name: &str) -> Option<&'static str> {
     }
 }
 
+/// Parent directory prefix of a normalized lowercase Windows path (without trailing backslash).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn exe_dir_of(normalized: &str) -> Option<&str> {
+    let idx = normalized.rfind('\\')?;
+    let dir = &normalized[..idx];
+    (!dir.is_empty()).then_some(dir)
+}
+
+/// Canonical app stem for Electron / auto-updating Windows launchers where the root launcher
+/// (`WorkBuddy.exe`) spawns a versioned GUI window process (`versions\5.12.3\WorkBuddy-app.exe`).
+/// Rejects overly generic stems so unrelated helpers never cross-match.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn canonical_electron_app_stem(exe_name: &str) -> Option<&str> {
+    let stem = exe_name.strip_suffix(".exe")?;
+    let base = stem.strip_suffix("-app").unwrap_or(stem);
+    if base.is_empty()
+        || matches!(
+            base,
+            "app"
+                | "helper"
+                | "launcher"
+                | "update"
+                | "updater"
+                | "setup"
+                | "electron"
+                | "chrome"
+                | "runtime"
+                | "service"
+                | "client"
+                | "desktop"
+                | "main"
+        )
+    {
+        return None;
+    }
+    Some(base)
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn path_is_inside_dir(path_norm: &str, dir_norm: &str) -> bool {
+    path_norm
+        .strip_prefix(dir_norm)
+        .is_some_and(|rest| rest.starts_with('\\'))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 enum ExeMatchTier {
     ExactPath,
     SameFileName,
+    SameDirAppVariant,
+    AppSuffixVariant,
     KnownAlias,
 }
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+const TOGGLE_MATCH_TIERS: [ExeMatchTier; 5] = [
+    ExeMatchTier::ExactPath,
+    ExeMatchTier::SameFileName,
+    ExeMatchTier::SameDirAppVariant,
+    ExeMatchTier::AppSuffixVariant,
+    ExeMatchTier::KnownAlias,
+];
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn exe_path_matches(running_norm: &str, target_norm: &str, tier: ExeMatchTier) -> bool {
@@ -149,6 +205,44 @@ fn exe_path_matches(running_norm: &str, target_norm: &str, tier: ExeMatchTier) -
                 return false;
             };
             exe_basename_for_match(running_norm).is_some_and(|r| r == target_name)
+        }
+        ExeMatchTier::SameDirAppVariant => {
+            let (Some(target_name), Some(running_name)) = (
+                exe_basename_for_match(target_norm),
+                exe_basename_for_match(running_norm),
+            ) else {
+                return false;
+            };
+            let (Some(target_stem), Some(running_stem)) = (
+                canonical_electron_app_stem(&target_name),
+                canonical_electron_app_stem(&running_name),
+            ) else {
+                return false;
+            };
+            if target_stem != running_stem {
+                return false;
+            }
+            let target_dir = exe_dir_of(target_norm);
+            let running_dir = exe_dir_of(running_norm);
+            target_dir.is_some_and(|d| path_is_inside_dir(running_norm, d))
+                || running_dir.is_some_and(|d| path_is_inside_dir(target_norm, d))
+        }
+        ExeMatchTier::AppSuffixVariant => {
+            let (Some(target_name), Some(running_name)) = (
+                exe_basename_for_match(target_norm),
+                exe_basename_for_match(running_norm),
+            ) else {
+                return false;
+            };
+            if target_name == running_name {
+                return false;
+            }
+            if !(target_name.ends_with("-app.exe") || running_name.ends_with("-app.exe")) {
+                return false;
+            }
+            canonical_electron_app_stem(&target_name)
+                .zip(canonical_electron_app_stem(&running_name))
+                .is_some_and(|(t, r)| t == r)
         }
         ExeMatchTier::KnownAlias => {
             let Some(target_name) = exe_basename_for_match(target_norm) else {
@@ -690,28 +784,20 @@ mod native {
     }
 
     /// Find matching running windows for `exe` using ordered fallback:
-    /// visible (exact normalized path -> exe filename -> known alias), then tray-hidden main window
-    /// (same priority). Returns `(windows, from_tray)`.
+    /// visible (exact path -> filename -> same-install-dir `*-app.exe` -> `*-app.exe` suffix ->
+    /// known alias), then tray-hidden main window (same priority). Returns `(windows, from_tray)`.
     fn find_toggle_windows(exe: &str) -> (Vec<(HWND, u32)>, bool) {
         let target_norm = normalized_exe_path(exe);
         if target_norm.is_empty() {
             return (Vec::new(), false);
         }
-        for tier in [
-            ExeMatchTier::ExactPath,
-            ExeMatchTier::SameFileName,
-            ExeMatchTier::KnownAlias,
-        ] {
+        for tier in TOGGLE_MATCH_TIERS {
             let visible = app_windows_of_tier(&target_norm, tier);
             if !visible.is_empty() {
                 return (visible, false);
             }
         }
-        for tier in [
-            ExeMatchTier::ExactPath,
-            ExeMatchTier::SameFileName,
-            ExeMatchTier::KnownAlias,
-        ] {
+        for tier in TOGGLE_MATCH_TIERS {
             let hidden = tray_windows_of_tier(&target_norm, tier);
             if !hidden.is_empty() {
                 return (hidden, true);
@@ -2944,6 +3030,27 @@ mod window_op_tests {
         assert!(exe_path_matches(&versioned, &target, ExeMatchTier::SameFileName));
         assert!(!exe_path_matches(&wechat3, &target, ExeMatchTier::SameFileName));
         assert!(exe_path_matches(&wechat3, &target, ExeMatchTier::KnownAlias));
+
+        // Issue #16: Electron / auto-updating launcher `Foo.exe` <-> `versions\*\Foo-app.exe`.
+        let wb_launcher = normalize_win_path(r"C:\Users\Demo\AppData\Local\Programs\WorkBuddy\WorkBuddy.exe");
+        let wb_window = normalize_win_path(
+            r"C:\Users\Demo\AppData\Local\Programs\WorkBuddy\versions\5.12.3\WorkBuddy-app.exe",
+        );
+        let wb_other_dir = normalize_win_path(r"D:\Portable\WorkBuddy-app.exe");
+        let other_app = normalize_win_path(r"C:\Users\Demo\AppData\Local\Programs\WorkBuddy\versions\5.12.3\Other-app.exe");
+        let generic_launcher = normalize_win_path(r"C:\Tools\App\App.exe");
+        let generic_variant = normalize_win_path(r"C:\Tools\App\versions\1.0\App-app.exe");
+
+        assert!(!exe_path_matches(&wb_window, &wb_launcher, ExeMatchTier::ExactPath));
+        assert!(!exe_path_matches(&wb_window, &wb_launcher, ExeMatchTier::SameFileName));
+        assert!(exe_path_matches(&wb_window, &wb_launcher, ExeMatchTier::SameDirAppVariant));
+        assert!(exe_path_matches(&wb_launcher, &wb_window, ExeMatchTier::SameDirAppVariant));
+        assert!(!exe_path_matches(&wb_other_dir, &wb_launcher, ExeMatchTier::SameDirAppVariant));
+        assert!(exe_path_matches(&wb_other_dir, &wb_launcher, ExeMatchTier::AppSuffixVariant));
+        assert!(!exe_path_matches(&other_app, &wb_launcher, ExeMatchTier::SameDirAppVariant));
+        assert!(!exe_path_matches(&other_app, &wb_launcher, ExeMatchTier::AppSuffixVariant));
+        assert!(!exe_path_matches(&generic_variant, &generic_launcher, ExeMatchTier::SameDirAppVariant));
+        assert!(!exe_path_matches(&generic_variant, &generic_launcher, ExeMatchTier::AppSuffixVariant));
 
         // Generic hosts and non-exe targets must never filename-match unrelated processes.
         assert_eq!(exe_basename_for_match(r"c:\windows\explorer.exe"), None);
