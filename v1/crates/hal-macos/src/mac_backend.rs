@@ -127,7 +127,6 @@ fn migrate_launch_agent_plist(existing: &str) -> Option<String> {
             .unwrap_or("    ");
         let needs_leading_newline = !array_body.trim_end_matches([' ', '\t']).ends_with('\n');
         let prefix = if needs_leading_newline { "\n" } else { "" };
-        // Splice before any trailing spaces/tabs that indent `</array>`.
         let trailing_ws = array_body.len() - array_body.trim_end_matches([' ', '\t']).len();
         let insert_at = array_end - trailing_ws;
         let mut updated = String::with_capacity(existing.len() + indent.len() + 32);
@@ -606,6 +605,12 @@ end tell
 on error number -128
   return ""
 end try"#
+        } else if kind == "folder" {
+            r#"try
+  POSIX path of (choose folder with prompt "选择要打开的文件夹")
+on error number -128
+  return ""
+end try"#
         } else {
             r#"try
   POSIX path of (choose file with prompt "选择要打开的文件")
@@ -925,7 +930,6 @@ mod tests {
         );
         assert!(migrated.contains("<key>Program</key><string>/Applications/10RemoteHub.app/Contents/MacOS/10RemoteHub</string>"));
         assert!(migrated.contains("<key>EnvironmentVariables</key><dict><key>FOO</key><string>bar</string></dict>"));
-        // Running migration again is a no-op.
         assert_eq!(migrate_launch_agent_plist(&migrated), None);
     }
 

@@ -6,6 +6,7 @@ import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,6 +15,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.remotehub.android.core.CoreFrameOutput
 import org.remotehub.android.core.KeyEdge
+import org.remotehub.android.core.LocalMobileCoreBridge
 import org.remotehub.android.core.MobileCoreBridge
 
 /**
@@ -43,6 +45,7 @@ class UsbOtgBridge(
     private var conn: UsbDeviceConnection? = null
     private val claimed = mutableListOf<UsbInterface>()
     private val jobs = mutableListOf<Job>()
+    private val fallbackCore = LocalMobileCoreBridge()
 
     fun attach(device: UsbDevice): Boolean {
         detach()
@@ -58,14 +61,14 @@ class UsbOtgBridge(
 
         var keysReady = false
         var voiceReady = false
+        val is0416 = device.vendorId == VENDOR_0416 && device.productId == PRODUCT_0602
 
-        // 1. Claim key interfaces (decoupled from voice)
+        // 1. Claim key interfaces (decoupled from voice).
+        // On 0416:0602 claim ONLY key interfaces 1 & 4 (avoid stealing air-mouse interface 2).
         for (idx in 0 until device.interfaceCount) {
             val intf = device.getInterface(idx)
-            val isTargetKey = (device.vendorId == VENDOR_0416 && device.productId == PRODUCT_0602) &&
-                (intf.id in KEY_INTERFACES)
-            val isGenericHid = intf.interfaceClass == UsbConstants.USB_CLASS_HID &&
-                !(device.vendorId == VENDOR_0416 && device.productId == PRODUCT_0602 && intf.id == VOICE_INTERFACE)
+            val isTargetKey = is0416 && (intf.id in KEY_INTERFACES)
+            val isGenericHid = !is0416 && intf.interfaceClass == UsbConstants.USB_CLASS_HID
 
             if ((isTargetKey || isGenericHid) && connection.claimInterface(intf, true)) {
                 claimed += intf
@@ -73,20 +76,29 @@ class UsbOtgBridge(
                 val len = connection.controlTransfer(
                     0x81, 6, 0x2200, intf.id, descriptor, descriptor.size, 1000
                 )
-                if (len > 0) {
+                val usePrimary = if (len > 0) {
                     runCatching {
                         core.registerUsbHidDescriptor(intf.id, descriptor.copyOf(len))
-                        findInterruptEndpoint(intf, UsbConstants.USB_DIR_IN)?.let { ep ->
-                            keysReady = true
-                            startKeyLoop(connection, intf.id, ep)
-                        }
-                    }
+                        true
+                    }.getOrDefault(false)
+                } else {
+                    false
+                }
+                fallbackCore.registerUsbHidDescriptor(intf.id, if (len > 0) descriptor.copyOf(len) else byteArrayOf(0))
+                val ep = findInterruptEndpoint(intf, UsbConstants.USB_DIR_IN)
+                Log.i(
+                    "10RemoteHub",
+                    "usb attach intf=${intf.id} descLen=$len primary=$usePrimary ep=${ep?.address} maxPkt=${ep?.maxPacketSize}",
+                )
+                if (ep != null) {
+                    keysReady = true
+                    startKeyLoop(connection, intf.id, ep, usePrimary)
                 }
             }
         }
 
         // 2. Independently claim 0416:0602 voice interface 3
-        if (device.vendorId == VENDOR_0416 && device.productId == PRODUCT_0602) {
+        if (is0416) {
             for (idx in 0 until device.interfaceCount) {
                 val intf = device.getInterface(idx)
                 if (intf.id == VOICE_INTERFACE && connection.claimInterface(intf, true)) {
@@ -107,15 +119,34 @@ class UsbOtgBridge(
         return keysReady || voiceReady
     }
 
-    private fun startKeyLoop(connection: UsbDeviceConnection, ifaceNum: Int, ep: UsbEndpoint) {
+    private fun startKeyLoop(
+        connection: UsbDeviceConnection,
+        ifaceNum: Int,
+        ep: UsbEndpoint,
+        usePrimaryCore: Boolean,
+    ) {
         jobs += scope.launch(Dispatchers.IO) {
-            val buf = ByteArray(ep.maxPacketSize.coerceAtLeast(64))
+            // CRITICAL: Use exact endpoint wMaxPacketSize (e.g. 8 bytes for boot keyboard)!
+            // Requesting 64 bytes on an 8-byte interrupt IN endpoint causes Qualcomm xHCI to wait
+            // for 8 full packets until timeout and drop EVERY 8-byte arrow/keyboard report!
+            val packetSize = ep.maxPacketSize.coerceIn(1, 64)
+            val buf = ByteArray(packetSize)
             while (isActive) {
-                val n = connection.bulkTransfer(ep, buf, buf.size, 200)
+                val n = connection.bulkTransfer(ep, buf, packetSize, 200)
                 if (n > 0) {
-                    val edges = runCatching { core.feedUsbKeyReport(ifaceNum, buf.copyOf(n)) }
-                        .getOrDefault(emptyList())
-                    edges.forEach(onKey)
+                    val report = buf.copyOf(n)
+                    val primaryEdges = if (usePrimaryCore) {
+                        runCatching { core.feedUsbKeyReport(ifaceNum, report) }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+                    val edges = primaryEdges.ifEmpty {
+                        runCatching { fallbackCore.feedUsbKeyReport(ifaceNum, report) }.getOrDefault(emptyList())
+                    }
+                    if (edges.isNotEmpty()) {
+                        Log.d("10RemoteHub", "usb key intf=$ifaceNum len=$n edges=$edges")
+                        edges.forEach(onKey)
+                    }
                 }
             }
         }

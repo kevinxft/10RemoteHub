@@ -23,16 +23,18 @@ import {
   deviceAccess,
   deviceMicLevel,
   diagnosticText,
+  getReceiverPairingHint,
+  getSystemBtWakeHint,
   micText,
   probeOnKey,
   probeOnTick,
   probeStart,
-  RECEIVER_PAIRING_HINT,
-  SYSTEM_BT_WAKE_HINT,
   remoteKindOf,
   remoteKindText,
   unlistedAccessText,
 } from "../enrollment";
+import { displayTransport, useI18n } from "../i18n";
+import { localizeBackendMessage, localizeDeviceName } from "../i18n/backend";
 import type { DetectedDevice, UnlistedDevice } from "../types";
 import type { LearnedKeyEvent } from "./AddRemoteModal";
 
@@ -96,6 +98,7 @@ function isSystemBluetooth(dev: DetectedDevice): boolean {
  * with the app on Windows, once per Mac) recovers them; on Windows it needs one restart first.
  */
 function KeyTopUpCard({ platform, onInstalled }: { platform: string; onInstalled: () => void }) {
+  const { tr, tf } = useI18n();
   const mac = platform === "darwin";
   const [status, setStatus] = useState<KeyTopUpStatus | null>(null);
   const [opened, setOpened] = useState(false);
@@ -109,21 +112,32 @@ function KeyTopUpCard({ platform, onInstalled }: { platform: string; onInstalled
     <div className="rh-probe-status is-warn" role="status">
       <div className="rh-probe-title">
         {!installed
-          ? `这只遥控器的部分按键被 ${mac ? "macOS" : "Windows"} 拦下了`
+          ? tf("这只遥控器的部分按键被 {os} 拦下了", "Some keys on this remote are blocked by {os}", {
+              os: mac ? "macOS" : "Windows",
+            })
           : restart
-            ? "补键组件已装好，还差重启一次电脑"
-            : "补键组件已生效"}
+            ? tr("补键组件已装好，还差重启一次电脑", "Key Helper installed — one Restart required")
+            : tr("补键组件已生效", "Key Helper active")}
       </div>
       <div className="rh-probe-text">
         {!installed
           ? mac
-            ? "装一次「补键组件」（系统描述文件，只打开蓝牙日志，可随时在系统设置里移除）就能补回这些键，这台 Mac 上所有遥控器共用。"
-            : "装一次「补键组件」（需要管理员授权的后台服务，只读取正在使用的遥控器，可随时在通用设置里移除）就能补回这些键，这台电脑上所有遥控器共用。"
+            ? tr(
+                "装一次「补键组件」（系统描述文件，只打开蓝牙日志，可随时在系统设置里移除）就能补回这些键，这台 Mac 上所有遥控器共用。",
+                "Install Key Helper once (a macOS Bluetooth logging profile, removable anytime in System Settings) to recover dropped keys across all remotes on this Mac."
+              )
+            : tr(
+                "装一次「补键组件」（需要管理员授权的后台服务，只读取正在使用的遥控器，可随时在通用设置里移除）就能补回这些键，这台电脑上所有遥控器共用。",
+                "Install Key Helper once (a background Windows service requiring admin approval, removable anytime in General Settings) to recover dropped keys."
+              )
           : restart
-            ? "这只遥控器的键会被 Windows 拦下（常见是返回、音量；有的批次连方向键也收不到，只剩语音键有反应），补键组件要在重启一次电脑后才能补回。保存好手头的工作后请点「开始 → 电源 → 重启」（关机再开机不算：Windows 的快速启动会跳过这一步），再打开 App 添加这只遥控器即可；以后不用再重启。"
-            : "请再按一次遥控器上的键。"}
+            ? tr(
+                "这只遥控器的键会被 Windows 拦下（常见是返回、音量；有的批次连方向键也收不到，只剩语音键有反应），补键组件要在重启一次电脑后才能补回。保存好手头的工作后请点「开始 → 电源 → 重启」（关机再开机不算：Windows 的快速启动会跳过这一步），再打开 App 添加这只遥控器即可；以后不用再重启。",
+                "Windows drops keys from this remote (often Back/Volume, or all keys except Voice). Key Helper takes effect after one full Restart: choose Start → Power → Restart (Shut down + boot skips it due to Fast Startup), then reopen the app."
+              )
+            : tr("请再按一次遥控器上的键。", "Press a button on the remote again.")}
       </div>
-      {opened && !installed && hint && <div className="rh-probe-text">{hint}</div>}
+      {opened && !installed && hint && <div className="rh-probe-text">{localizeBackendMessage(hint)}</div>}
       <div className="rh-probe-actions">
         {!installed && (
           <button
@@ -133,14 +147,18 @@ function KeyTopUpCard({ platform, onInstalled }: { platform: string; onInstalled
               void installKeyTopUp()
                 .then((h) => {
                   setOpened(true);
-                  setHint(mac ? `${h}装好后点「装好了，重新检测」。` : h);
+                  setHint(
+                    mac
+                      ? `${h}${tr("装好后点「装好了，重新检测」。", " Click \"Installed — Re-check\" once finished.")}`
+                      : h
+                  );
                   setError("");
                   if (!mac) refresh();
                 })
-                .catch((e) => setError(String(e)))
+                .catch((e) => setError(localizeBackendMessage(String(e))))
             }
           >
-            一键安装补键组件
+            {tr("一键安装补键组件", "Install Key Helper")}
           </button>
         )}
         {opened && !installed && (
@@ -154,7 +172,7 @@ function KeyTopUpCard({ platform, onInstalled }: { platform: string; onInstalled
               })
             }
           >
-            装好了，重新检测
+            {tr("装好了，重新检测", "Installed — Re-check")}
           </button>
         )}
         {error && <span className="rh-card-caption">{error}</span>}
@@ -163,11 +181,8 @@ function KeyTopUpCard({ platform, onInstalled }: { platform: string; onInstalled
   );
 }
 
-/**
- * 情况④: remotes paired with the computer's own Bluetooth whose keys the OS refused to load.
- * Shown on the device step without opening 「没检测到我的设备？」: only the dongle can read them.
- */
 export function RejectedBluetoothRemotes() {
+  const { tr, tf } = useI18n();
   const [devices, setDevices] = useState<UnlistedDevice[]>([]);
   useEffect(() => {
     void listUnlistedDevices()
@@ -179,15 +194,18 @@ export function RejectedBluetoothRemotes() {
     <>
       {devices.map((dev) => (
         <div key={`${dev.vendor}-${dev.product}-${dev.name}`} className="rh-probe-status is-warn" role="status">
-          <div className="rh-probe-title">「{dev.name}」不能用电脑自带蓝牙</div>
+          <div className="rh-probe-title">
+            {tf("「{name}」不能用电脑自带蓝牙", "\"{name}\" cannot use built-in Bluetooth", { name: dev.name })}
+          </div>
           <div className="rh-probe-text">
-            系统拒绝加载这只遥控器的按键（它的按键描述不符合标准），所以通过电脑自带蓝牙按键和语音都用不了。
-            插一根普通 USB 蓝牙棒，在下方「外接 USB 蓝牙棒直连」扫描并连接，按键和遥控器麦克风就都能用，不影响电脑自带蓝牙。
-            连接前请先在系统蓝牙设置里删除这只遥控器，免得它一直连回电脑蓝牙。
+            {tr(
+              "系统拒绝加载这只遥控器的按键（它的按键描述不符合标准），所以通过电脑自带蓝牙按键和语音都用不了。插一根普通 USB 蓝牙棒，在下方「外接 USB 蓝牙棒直连」扫描并连接，按键和遥控器麦克风就都能用，不影响电脑自带蓝牙。连接前请先在系统蓝牙设置里删除这只遥控器，免得它一直连回电脑蓝牙。",
+              "The OS refused to load this remote's HID service (non-standard report map), so built-in Bluetooth cannot read its keys or mic. Plug in a generic external USB Bluetooth dongle and connect under External USB Bluetooth Dongle Direct below. Forget this remote from system Bluetooth first so it doesn't reconnect to the OS."
+            )}
           </div>
           <div className="rh-probe-actions">
             <button type="button" className="rh-btn is-sm" onClick={() => void openPermissionSettings("bluetooth")}>
-              打开系统蓝牙设置
+              {tr("打开系统蓝牙设置", "Open System Bluetooth Settings")}
             </button>
           </div>
         </div>
@@ -207,6 +225,7 @@ export function DeviceProbe({
   keysDropped?: KeysDroppedEvent | null;
   onConfirmedChange: (confirmed: boolean) => void;
 }) {
+  const { tr, tf } = useI18n();
   const platform = currentPlatform();
   const version = useAppVersion();
   const [probe, setProbe] = useState<ProbeState>(probeStart());
@@ -288,30 +307,40 @@ export function DeviceProbe({
   );
 
   const copyDiagnostics = async () => {
-    setNotice((await copyText(diagnostics)) ? "接入诊断已复制" : "复制失败，请重试");
+    setNotice(
+      (await copyText(diagnostics))
+        ? tr("接入诊断已复制", "Diagnostics copied")
+        : tr("复制失败，请重试", "Copy failed — please retry")
+    );
   };
   const copyAiHelp = async () => {
     const text = aiRequest({ version, step, kase: "", kind, device, diagnostics });
-    setNotice((await copyText(text)) ? "已复制，可粘贴给任意 AI 助手" : "复制失败，请重试");
+    setNotice(
+      (await copyText(text))
+        ? tr("已复制，可粘贴给任意 AI 助手", "Copied — paste into any AI assistant")
+        : tr("复制失败，请重试", "Copy failed — please retry")
+    );
   };
 
   return (
     <div className="rh-probe is-page">
       <div className={`rh-probe-status is-${TONE[step] ?? "muted"}`} role="status" aria-live="polite">
-        <div className="rh-probe-device">正在测试：{device.name}</div>
+        <div className="rh-probe-device">
+          {tf("正在测试：{name}", "Testing: {name}", { name: localizeDeviceName(device.name) })}
+        </div>
         <div className="rh-probe-title">
           {confirmed
-            ? "已确认能读到这只遥控器"
+            ? tr("已确认能读到这只遥控器", "Remote communication verified")
             : listening
-              ? "按一下遥控器上的任意键并松开"
-              : "这次没有读到完整的一次按键"}
+              ? tr("按一下遥控器上的任意键并松开", "Press and release any button on the remote")
+              : tr("这次没有读到完整的一次按键", "Did not receive a complete key press")}
         </div>
         <div className="rh-probe-text">{KEY_GUIDANCE[step]}</div>
         {step === "no_signal" && kind === "receiver" && (
-          <div className="rh-probe-text">{RECEIVER_PAIRING_HINT}</div>
+          <div className="rh-probe-text">{getReceiverPairingHint()}</div>
         )}
         {step === "no_signal" && isSystemBluetooth(device) && (
-          <div className="rh-probe-text">{SYSTEM_BT_WAKE_HINT}</div>
+          <div className="rh-probe-text">{getSystemBtWakeHint()}</div>
         )}
         {confirmed && (
           <div className="rh-probe-verdict">
@@ -324,7 +353,9 @@ export function DeviceProbe({
           <div className="rh-probe-verdict">{access.text}</div>
         )}
         {!confirmed && !listening && (
-          <div className="rh-probe-text">也可以点「上一步」换一个设备再试。</div>
+          <div className="rh-probe-text">
+            {tr("也可以点「上一步」换一个设备再试。", "Or click Back to try a different device.")}
+          </div>
         )}
       </div>
 
@@ -335,15 +366,15 @@ export function DeviceProbe({
       {!listening && (
         <div className="rh-probe-actions">
           <button type="button" className="rh-btn is-sm" onClick={() => setAttempt((n) => n + 1)}>
-            重新试按
+            {tr("重新试按", "Retry Press Test")}
           </button>
           {!confirmed && (
             <>
               <button type="button" className="rh-btn is-sm is-quiet" onClick={() => void copyDiagnostics()}>
-                复制接入诊断
+                {tr("复制接入诊断", "Copy Diagnostics")}
               </button>
               <button type="button" className="rh-btn is-sm is-quiet" onClick={() => void copyAiHelp()}>
-                复制给 AI 的求助
+                {tr("复制给 AI 的求助", "Copy Help Request for AI")}
               </button>
             </>
           )}
@@ -364,6 +395,7 @@ function useAppVersion(): string {
 
 /** Device-step disclosure: connected HID devices the readers skip, with boundary and AI help. */
 export function UnlistedDevices() {
+  const { tr } = useI18n();
   const platform = currentPlatform();
   const version = useAppVersion();
   const [unlisted, setUnlisted] = useState<UnlistedDevice[] | null>(null);
@@ -379,7 +411,11 @@ export function UnlistedDevices() {
       device: dev,
       diagnostics: diagnosticText({ step: "not_visible", platform, device: dev }),
     });
-    setNotice((await copyText(text)) ? "已复制，可粘贴给任意 AI 助手" : "复制失败，请重试");
+    setNotice(
+      (await copyText(text))
+        ? tr("已复制，可粘贴给任意 AI 助手", "Copied — paste into any AI assistant")
+        : tr("复制失败，请重试", "Copy failed — please retry")
+    );
   };
 
   const toggle = () => {
@@ -397,18 +433,18 @@ export function UnlistedDevices() {
   return (
     <div className="rh-probe">
       <button type="button" className="rh-link-btn rh-probe-disclosure" onClick={toggle}>
-        {open ? "▾" : "▸"} 没检测到我的设备？
+        {open ? "▾" : "▸"} {tr("没检测到我的设备？", "Device not listed?")}
       </button>
       {open && (
         <div className="rh-probe-unlisted">
-          {unlisted === null && <div className="rh-card-caption">正在读取系统设备列表…</div>}
+          {unlisted === null && <div className="rh-card-caption">{tr("正在读取系统设备列表…", "Reading system devices…")}</div>}
           {unlisted?.length === 0 && (
             <div className="rh-probe-unlisted-item">
               <div className="rh-probe-text">
-                {`系统里没有其他像遥控器的输入设备。${KEY_GUIDANCE.not_visible}\n电视盒蓝牙遥控器可用上方「外接 USB 蓝牙棒直连」。`}
+                {`${tr("系统里没有其他像遥控器的输入设备。", "No other remote-like HID devices detected.")}${KEY_GUIDANCE.not_visible}\n${tr("电视盒蓝牙遥控器可用上方「外接 USB 蓝牙棒直连」。", "For BLE TV-box remotes, use External USB Bluetooth Dongle Direct above.")}`}
               </div>
               <button type="button" className="rh-btn is-sm is-quiet" onClick={() => void copyAiHelp(null, "")}>
-                复制给 AI 的求助
+                {tr("复制给 AI 的求助", "Copy Help Request for AI")}
               </button>
             </div>
           )}
@@ -417,7 +453,7 @@ export function UnlistedDevices() {
             return (
               <div key={`${dev.transport}-${dev.vendor}-${dev.product}`} className="rh-probe-unlisted-item">
                 <div className="rh-choice-title">
-                  {dev.name}（{dev.transport}）
+                  {localizeDeviceName(dev.name)} ({displayTransport(dev.transport)})
                 </div>
                 <div className="rh-probe-text">{unlistedAccessText(kase, { platform })}</div>
                 <button
@@ -425,7 +461,7 @@ export function UnlistedDevices() {
                   className="rh-btn is-sm is-quiet"
                   onClick={() => void copyAiHelp(dev, kase)}
                 >
-                  复制给 AI 的求助
+                  {tr("复制给 AI 的求助", "Copy Help Request for AI")}
                 </button>
               </div>
             );

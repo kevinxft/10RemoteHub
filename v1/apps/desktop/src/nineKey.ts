@@ -5,8 +5,9 @@
  * every nine_key action of the remote. They only apply while the nine-key overlay is open — the
  * keys keep their normal actions otherwise — so any learned key may fill any slot, and keys'
  * own roles are never changed. All 16 slots are required: without `#` the overlay cannot switch
- * 拼音 / ABC / 数字 and without 返回 it cannot delete or exit.
+ * Pinyin / ABC / Digits and without Back it cannot delete or exit.
  */
+import { tf, tr } from "./i18n";
 import { resolveButtonRole } from "./keyRoles";
 import type { ButtonData } from "./types";
 
@@ -25,27 +26,45 @@ export const OPTIONAL_SLOTS: NineKeySlot[] = [];
 export const ALL_SLOTS: NineKeySlot[] = [...KEYPAD_ROWS.flat(), ...CONTROL_ROW, "back"];
 export const REQUIRED_SLOTS: NineKeySlot[] = ALL_SLOTS.filter((s) => !OPTIONAL_SLOTS.includes(s));
 
-/** Short name used in prompts (「请点『左』键」). */
+/** Short name used in prompts. */
 export const SLOT_KEY_NAMES: Record<NineKeySlot, string> = {
-  ...(Object.fromEntries("0123456789".split("").map((d) => [d, d])) as Record<string, string>),
+  "0": "0",
+  "1": "1",
+  "2": "2",
+  "3": "3",
+  "4": "4",
+  "5": "5",
+  "6": "6",
+  "7": "7",
+  "8": "8",
+  "9": "9",
   symbols: "*",
   mode: "#",
-  left: "左",
-  right: "右",
-  confirm: "确定",
-  back: "返回",
-} as Record<NineKeySlot, string>;
+  get left() { return tr("左", "Left"); },
+  get right() { return tr("右", "Right"); },
+  get confirm() { return tr("确定", "OK"); },
+  get back() { return tr("返回", "Back"); },
+};
 
 /** Slot label with its function in the overlay. */
 export const SLOT_LABELS: Record<NineKeySlot, string> = {
-  ...(Object.fromEntries("0123456789".split("").map((d) => [d, d])) as Record<string, string>),
-  symbols: "* 标点",
-  mode: "# 切换",
-  left: "左选词",
-  confirm: "确定上屏",
-  right: "右选词",
-  back: "退格 / 退出",
-} as Record<NineKeySlot, string>;
+  "0": "0",
+  "1": "1",
+  "2": "2",
+  "3": "3",
+  "4": "4",
+  "5": "5",
+  "6": "6",
+  "7": "7",
+  "8": "8",
+  "9": "9",
+  get symbols() { return tr("* 标点", "* Symbols"); },
+  get mode() { return tr("# 切换", "# Mode"); },
+  get left() { return tr("左选词", "Prev Candidate"); },
+  get confirm() { return tr("确定上屏", "Confirm"); },
+  get right() { return tr("右选词", "Next Candidate"); },
+  get back() { return tr("退格 / 退出", "Backspace / Exit"); },
+};
 
 const ROLE_TO_SLOT: Record<string, NineKeySlot> = {
   ...(Object.fromEntries("0123456789".split("").map((d) => [d, d])) as Record<string, NineKeySlot>),
@@ -124,17 +143,28 @@ export function shareBindings(buttons: ButtonData[], bindings: NineKeyBindings):
 export function nineKeyStatus(buttons: ButtonData[], saved: unknown): string {
   const usable = usableButtons(buttons).length;
   if (usable < REQUIRED_SLOTS.length) {
-    return `这只遥控器当前只学了 ${usable} 个键，九键输入需要 ${REQUIRED_SLOTS.length} 个键位（0–9、*、#、左/确定/右、返回，可以用任意已学的键来指定）。请先「补录按键」。`;
+    return tf(
+      "这只遥控器当前只学了 {usable} 个键，九键输入需要 {req} 个键位（0–9、*、#、左/确定/右、返回，可以用任意已学的键来指定）。请先「补录按键」。",
+      "This remote only has {usable} learned keys; 9-Key Input requires {req} keys (0–9, *, #, Left/OK/Right, Back — any learned key can be assigned). Please learn more keys first.",
+      { usable, req: REQUIRED_SLOTS.length }
+    );
   }
   const bindings = initialBindings(buttons, saved);
   const missing = missingSlots(bindings);
   const hasSaved = Boolean(saved && typeof saved === "object" && (saved as { bindings?: unknown }).bindings);
   if (missing.length === 0) {
     return hasSaved
-      ? "九键键位已登记，可点下方按钮调整。"
-      : "已自动识别全部九键键位，请点下方按钮确认一次。";
+      ? tr("九键键位已登记，可点下方按钮调整。", "9-Key slots registered. Click below to adjust.")
+      : tr("已自动识别全部九键键位，请点下方按钮确认一次。", "Auto-detected all 9-Key slots. Click below to confirm.");
   }
-  return `已自动识别 ${REQUIRED_SLOTS.length - missing.length} 个键位，点下方按钮补选缺少的 ${missing.length} 个键（${missing
-    .map((s) => SLOT_KEY_NAMES[s])
-    .join("、")}）。`;
+  const sep = tr("、", ", ");
+  return tf(
+    "已自动识别 {found} 个键位，点下方按钮补选缺少的 {miss} 个键（{names}）。",
+    "Auto-detected {found} slots; click below to assign {miss} missing key(s) ({names}).",
+    {
+      found: REQUIRED_SLOTS.length - missing.length,
+      miss: missing.length,
+      names: missing.map((s) => SLOT_KEY_NAMES[s]).join(sep),
+    }
+  );
 }

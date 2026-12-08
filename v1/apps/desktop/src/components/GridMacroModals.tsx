@@ -11,6 +11,8 @@ import {
   filterCommonActionsForPlatform,
   isMacPlatform,
 } from "../presentation";
+import { useI18n } from "../i18n";
+import { localizeBackendMessage, localizeCommonActionName } from "../i18n/backend";
 import type { ActionData, CommonActionEntry, GridCellData, MacroStepData } from "../types";
 
 type SubActionMode =
@@ -59,6 +61,7 @@ function SubActionInlineFields({
   allowNone: boolean;
   onChange: (next: ActionData, suggestedTitle?: string) => void;
 }) {
+  const { tr, tf } = useI18n();
   const isMac = isMacPlatform(platform);
   const mode = classifyAction(action, allowNone);
 
@@ -75,7 +78,9 @@ function SubActionInlineFields({
             const first = filteredCommons[0];
             onChange(
               { kind: "common", target: first?.target ?? "copy" },
-              first?.name ?? "复制"
+              first
+                ? localizeCommonActionName(first.target, first.name)
+                : tr("复制", "Copy")
             );
           } else if (
             nextMode === "minimize_window" ||
@@ -84,38 +89,43 @@ function SubActionInlineFields({
           ) {
             const label =
               nextMode === "minimize_window"
-                ? "收起窗口"
+                ? tr("收起窗口", "Minimize Window")
                 : nextMode === "close_window"
-                  ? "关闭窗口"
-                  : "退出应用";
+                  ? tr("关闭窗口", "Close Window")
+                  : tr("退出应用", "Quit App");
             onChange({ kind: nextMode }, label);
           } else if (nextMode === "shortcut") {
             onChange(
               { kind: "shortcut", keys: isMac ? ["cmd", "c"] : ["ctrl", "c"] },
-              "快捷键"
+              tr("快捷键", "Shortcut")
             );
           } else if (nextMode === "text") {
-            onChange({ kind: "text", text: "", enter: false }, "输入文本");
+            onChange({ kind: "text", text: "", enter: false }, tr("输入文本", "Type Text"));
           } else if (nextMode === "toggle_app") {
-            onChange({ kind: "toggle_app", target: "" }, "打开应用");
+            onChange({ kind: "toggle_app", target: "" }, tr("打开应用", "Open App"));
           } else if (nextMode === "mac_shortcut") {
             const firstSc = macShortcuts[0] ?? "";
-            onChange({ kind: "mac_shortcut", target: firstSc }, firstSc || "快捷指令");
+            onChange(
+              { kind: "mac_shortcut", target: firstSc },
+              firstSc || tr("快捷指令", "Shortcut")
+            );
           }
         }}
       >
-        {allowNone && <option value="none">空槽位</option>}
-        <option value="common">常用操作</option>
-        <option value="shortcut">按键 / 组合键</option>
-        <option value="text">输入文本</option>
-        <option value="toggle_app">打开 / 切换应用</option>
-        {isMac && <option value="mac_shortcut">运行快捷指令</option>}
-        <option value="minimize_window">收起当前窗口</option>
-        <option value="close_window">关闭当前窗口</option>
-        <option value="quit_app">退出当前应用</option>
+        {allowNone && <option value="none">{tr("空槽位", "Empty Slot")}</option>}
+        <option value="common">{tr("常用操作", "Common Action")}</option>
+        <option value="shortcut">{tr("按键 / 组合键", "Key / Shortcut")}</option>
+        <option value="text">{tr("输入文本", "Type Text")}</option>
+        <option value="toggle_app">{tr("打开 / 切换应用", "Open / Switch App")}</option>
+        {isMac && <option value="mac_shortcut">{tr("运行快捷指令", "Run Apple Shortcut")}</option>}
+        <option value="minimize_window">{tr("收起当前窗口", "Minimize Window")}</option>
+        <option value="close_window">{tr("关闭当前窗口", "Close Window")}</option>
+        <option value="quit_app">{tr("退出当前应用", "Quit App")}</option>
         {mode === "preserved" && (
           <option value="preserved">
-            保留原动作（{actionText(action, commonMap, platform)}）
+            {tf("保留原动作（{act}）", "Keep Existing ({act})", {
+              act: actionText(action, commonMap, platform),
+            })}
           </option>
         )}
       </select>
@@ -127,17 +137,25 @@ function SubActionInlineFields({
           onChange={(e) => {
             const target = e.target.value;
             const matched = filteredCommons.find((c) => c.target === target);
-            onChange({ kind: "common", target }, matched?.name);
+            onChange(
+              { kind: "common", target },
+              matched ? localizeCommonActionName(matched.target, matched.name) : undefined
+            );
           }}
         >
           {action.target && !filteredCommons.some((c) => c.target === action.target) && (
             <option value={action.target}>
-              {commonMap.get(action.target) ?? action.target}（当前系统不支持）
+              {tf("{name}（当前系统不支持）", "{name} (unsupported on this OS)", {
+                name: localizeCommonActionName(
+                  action.target,
+                  commonMap.get(action.target) ?? action.target
+                ),
+              })}
             </option>
           )}
           {filteredCommons.map((c) => (
             <option key={c.target} value={c.target}>
-              {c.name}
+              {localizeCommonActionName(c.target, c.name)}
             </option>
           ))}
         </select>
@@ -147,7 +165,11 @@ function SubActionInlineFields({
         <input
           className="rh-input is-sm"
           type="text"
-          placeholder={isMac ? "用 + 分隔，如 cmd+s 或 alt+space" : "用 + 分隔，如 ctrl+s"}
+          placeholder={
+            isMac
+              ? tr("用 + 分隔，如 cmd+s 或 alt+space", "Separate with +, e.g. cmd+s or alt+space")
+              : tr("用 + 分隔，如 ctrl+s", "Separate with +, e.g. ctrl+s")
+          }
           value={(action.keys ?? []).join("+")}
           onChange={(e) => {
             const keys = e.target.value
@@ -165,7 +187,7 @@ function SubActionInlineFields({
             className="rh-input is-sm"
             style={{ flex: 1 }}
             type="text"
-            placeholder="输入要自动发送的文字"
+            placeholder={tr("输入要自动发送的文字", "Text to paste automatically")}
             value={action.text ?? ""}
             onChange={(e) =>
               onChange({ kind: "text", text: e.target.value, enter: Boolean(action.enter) })
@@ -179,7 +201,7 @@ function SubActionInlineFields({
                 onChange({ kind: "text", text: action.text ?? "", enter: e.target.checked })
               }
             />{" "}
-            回车
+            {tr("回车", "Enter")}
           </label>
         </div>
       )}
@@ -188,7 +210,11 @@ function SubActionInlineFields({
         <input
           className="rh-input is-sm"
           type="text"
-          placeholder={isMac ? "如 /Applications/Safari.app" : "如 C:\\Program Files\\...\\app.exe"}
+          placeholder={
+            isMac
+              ? tr("如 /Applications/Safari.app", "e.g. /Applications/Safari.app")
+              : tr("如 C:\\Program Files\\...\\app.exe", "e.g. C:\\Program Files\\...\\app.exe")
+          }
           value={action.target ?? ""}
           onChange={(e) => onChange({ kind: "toggle_app", target: e.target.value })}
         />
@@ -206,7 +232,7 @@ function SubActionInlineFields({
                 }
               }}
             >
-              <option value="">从系统快捷指令选择…</option>
+              <option value="">{tr("从系统快捷指令选择…", "Pick from Apple Shortcuts…")}</option>
               {macShortcuts.map((sc) => (
                 <option key={sc} value={sc}>
                   {sc}
@@ -217,7 +243,7 @@ function SubActionInlineFields({
           <input
             className="rh-input is-sm"
             type="text"
-            placeholder="快捷指令精确名称"
+            placeholder={tr("快捷指令精确名称", "Exact Shortcut name")}
             value={action.target ?? ""}
             onChange={(e) =>
               onChange({ kind: "mac_shortcut", target: e.target.value }, e.target.value)
@@ -254,14 +280,17 @@ function useDiscardGuard(snapshot: string, onClose: () => void) {
 }
 
 function DiscardBar({ onDiscard, onKeep }: { onDiscard: () => void; onKeep: () => void }) {
+  const { tr } = useI18n();
   return (
     <div className="rh-modal-footer-right" role="alert">
-      <span className="rh-card-caption">改动还没保存，关闭会丢失。</span>
+      <span className="rh-card-caption">
+        {tr("改动还没保存，关闭会丢失。", "Unsaved changes will be lost if you close.")}
+      </span>
       <button type="button" className="rh-btn is-danger" onClick={onDiscard}>
-        放弃改动
+        {tr("放弃改动", "Discard")}
       </button>
       <button type="button" className="rh-btn is-primary" autoFocus onClick={onKeep}>
-        继续编辑
+        {tr("继续编辑", "Keep Editing")}
       </button>
     </div>
   );
@@ -284,6 +313,7 @@ export function GridEditorModal({
   onClose: () => void;
   onSave: (action: ActionData) => void;
 }) {
+  const { tr, tf } = useI18n();
   const [title, setTitle] = useState(initialAction.target ?? "");
   const [cells, setCells] = useState<GridCellData[]>(() => {
     const src = initialAction.cells ?? [];
@@ -306,25 +336,32 @@ export function GridEditorModal({
   const configured = cells.filter((c) => c.action.kind !== "none").length;
 
   return (
-    <div className="rh-modal-backdrop" role="dialog" aria-modal="true" aria-label="配置九宫格面板">
+    <div
+      className="rh-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={tr("配置九宫格面板", "Configure 3×3 Grid Panel")}
+    >
       <div className="rh-modal-card is-wide">
         <div className="rh-modal-head">
-          <h3 className="rh-modal-title">配置九宫格面板 · {buttonName}</h3>
+          <h3 className="rh-modal-title">
+            {tf("配置九宫格面板 · {btn}", "Configure 3×3 Grid Panel · {btn}", { btn: buttonName })}
+          </h3>
           <button type="button" className="rh-btn is-sm" onClick={guard.requestClose}>
-            关闭
+            {tr("关闭", "Close")}
           </button>
         </div>
 
         <div className="rh-field-stack">
           <label className="rh-field-label" htmlFor="rh-grid-title">
-            面板标题（可选）
+            {tr("面板标题（可选）", "Panel Title (optional)")}
           </label>
           <input
             id="rh-grid-title"
             className="rh-input"
             type="text"
             maxLength={60}
-            placeholder="例如：剪辑常用、办公快捷"
+            placeholder={tr("例如：剪辑常用、办公快捷", "e.g. Video Editing, Quick Office")}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
@@ -333,11 +370,13 @@ export function GridEditorModal({
         <div className="rh-grid-editor-cells">
           {cells.map((cell, idx) => (
             <div key={idx} className="rh-grid-editor-cell">
-              <div className="rh-field-label">格位 {idx + 1}</div>
+              <div className="rh-field-label">
+                {tf("格位 {n}", "Slot {n}", { n: idx + 1 })}
+              </div>
               <input
                 className="rh-input is-sm"
                 type="text"
-                placeholder={`显示名称 ${idx + 1}`}
+                placeholder={tf("显示名称 {n}", "Label {n}", { n: idx + 1 })}
                 value={cell.title}
                 onChange={(e) => {
                   const next = [...cells];
@@ -367,14 +406,18 @@ export function GridEditorModal({
 
         <div className="rh-modal-footer">
           <span className="rh-card-caption">
-            已配置 {configured} / 9 格（至少设置 1 格即可保存）
+            {tf(
+              "已配置 {n} / 9 格（至少设置 1 格即可保存）",
+              "{n} / 9 slots configured (at least 1 required to save)",
+              { n: configured }
+            )}
           </span>
           {guard.asking ? (
             <DiscardBar onDiscard={onClose} onKeep={() => guard.setAsking(false)} />
           ) : (
             <div className="rh-modal-footer-right">
               <button type="button" className="rh-btn" onClick={guard.requestClose}>
-                取消
+                {tr("取消", "Cancel")}
               </button>
               <button
                 type="button"
@@ -382,7 +425,7 @@ export function GridEditorModal({
                 disabled={configured === 0}
                 onClick={() => onSave({ kind: "grid", target: title.trim(), cells })}
               >
-                保存九宫格
+                {tr("保存九宫格", "Save Grid")}
               </button>
             </div>
           )}
@@ -409,6 +452,7 @@ export function MacroEditorModal({
   onClose: () => void;
   onSave: (action: ActionData) => void;
 }) {
+  const { tr, tf } = useI18n();
   const [title, setTitle] = useState(initialAction.target ?? "");
   const [steps, setSteps] = useState<MacroStepData[]>(() =>
     initialAction.steps && initialAction.steps.length > 0
@@ -449,8 +493,14 @@ export function MacroEditorModal({
     );
     setStepMsg(
       name === "paste_enter"
-        ? "已套用模板：粘贴后按回车建议间隔 120 ms。"
-        : "已套用模板：启动应用后建议等待 450 ms 再粘贴。"
+        ? tr(
+            "已套用模板：粘贴后按回车建议间隔 120 ms。",
+            "Template applied: 120 ms delay recommended between paste and Enter."
+          )
+        : tr(
+            "已套用模板：启动应用后建议等待 450 ms 再粘贴。",
+            "Template applied: 450 ms delay recommended after launching app before pasting."
+          )
     );
   };
 
@@ -463,37 +513,52 @@ export function MacroEditorModal({
   };
 
   return (
-    <div className="rh-modal-backdrop" role="dialog" aria-modal="true" aria-label="配置多步动作链">
+    <div
+      className="rh-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={tr("配置多步动作链", "Configure Multi-Step Macro")}
+    >
       <div className="rh-modal-card is-wide">
         <div className="rh-modal-head">
-          <h3 className="rh-modal-title">配置多步动作链 · {buttonName}</h3>
+          <h3 className="rh-modal-title">
+            {tf("配置多步动作链 · {btn}", "Configure Multi-Step Macro · {btn}", { btn: buttonName })}
+          </h3>
           <button type="button" className="rh-btn is-sm" onClick={guard.requestClose}>
-            关闭
+            {tr("关闭", "Close")}
           </button>
         </div>
 
         <div className="rh-field-stack">
           <label className="rh-field-label" htmlFor="rh-macro-title">
-            动作链名称（可选；运行中按遥控器返回键可随时中止）
+            {tr(
+              "动作链名称（可选；运行中按遥控器返回键可随时中止）",
+              "Macro Name (optional; press Back on the remote anytime to abort)"
+            )}
           </label>
           <input
             id="rh-macro-title"
             className="rh-input"
             type="text"
             maxLength={60}
-            placeholder="例如：复制并切换应用"
+            placeholder={tr("例如：复制并切换应用", "e.g. Copy & Switch App")}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
         </div>
 
         <div className="rh-macro-templates">
-          <span className="rh-card-caption">常用模板（会替换下方步骤，已填的文字和应用会保留）：</span>
+          <span className="rh-card-caption">
+            {tr(
+              "常用模板（会替换下方步骤，已填的文字和应用会保留）：",
+              "Templates (replaces steps below while keeping your text & app):"
+            )}
+          </span>
           <button type="button" className="rh-btn is-sm is-quiet" onClick={() => applyTemplate("paste_enter")}>
-            模板：粘贴文本并回车
+            {tr("模板：粘贴文本并回车", "Template: Paste & Enter")}
           </button>
           <button type="button" className="rh-btn is-sm is-quiet" onClick={() => applyTemplate("app_paste")}>
-            模板：打开应用并粘贴
+            {tr("模板：打开应用并粘贴", "Template: Open App & Paste")}
           </button>
         </div>
 
@@ -514,7 +579,9 @@ export function MacroEditorModal({
                   setSteps(next);
                 }}
               />
-              <span className="rh-field-label" style={{ paddingTop: 6 }}>等待</span>
+              <span className="rh-field-label" style={{ paddingTop: 6 }}>
+                {tr("等待", "Wait")}
+              </span>
               <input
                 className="rh-input is-sm"
                 type="number"
@@ -537,7 +604,7 @@ export function MacroEditorModal({
                   type="button"
                   className="rh-btn is-sm is-quiet"
                   disabled={idx === 0}
-                  title="上移"
+                  title={tr("上移", "Move up")}
                   onClick={() => moveStep(idx, -1)}
                 >
                   ↑
@@ -546,7 +613,7 @@ export function MacroEditorModal({
                   type="button"
                   className="rh-btn is-sm is-quiet"
                   disabled={idx === steps.length - 1}
-                  title="下移"
+                  title={tr("下移", "Move down")}
                   onClick={() => moveStep(idx, 1)}
                 >
                   ↓
@@ -554,18 +621,23 @@ export function MacroEditorModal({
                 <button
                   type="button"
                   className="rh-btn is-sm"
-                  title="测试此步骤"
+                  title={tr("测试此步骤", "Test this step")}
                   onClick={async () => {
                     setStepMsg("");
                     try {
                       await testAction(step.action);
-                      setStepMsg(`步骤 ${idx + 1} 测试已执行`);
+                      setStepMsg(tf("步骤 {n} 测试已执行", "Step {n} executed", { n: idx + 1 }));
                     } catch (err) {
-                      setStepMsg(`步骤 ${idx + 1} 失败：${String(err)}`);
+                      setStepMsg(
+                        tf("步骤 {n} 失败：{err}", "Step {n} failed: {err}", {
+                          n: idx + 1,
+                          err: localizeBackendMessage(String(err)),
+                        })
+                      );
                     }
                   }}
                 >
-                  测
+                  {tr("测", "Test")}
                 </button>
                 <button
                   type="button"
@@ -573,14 +645,17 @@ export function MacroEditorModal({
                   disabled={steps.length <= 1}
                   onClick={() => setSteps(steps.filter((_, i) => i !== idx))}
                 >
-                  移除
+                  {tr("移除", "Remove")}
                 </button>
               </div>
             </div>
           ))}
           {stepMsg && <div className="rh-card-caption">{stepMsg}</div>}
           <div className="rh-card-caption">
-            安全提示：任一步骤出错会自动停止后续步骤；等待期间按遥控器返回键可立即中止。
+            {tr(
+              "安全提示：任一步骤出错会自动停止后续步骤；等待期间按遥控器返回键可立即中止。",
+              "Safety: Execution stops automatically if any step fails. Press Back on the remote during any wait to cancel immediately."
+            )}
           </div>
         </div>
 
@@ -593,21 +668,21 @@ export function MacroEditorModal({
               setSteps([...steps, { action: { kind: "common", target: "paste" }, delay_ms: 120 }])
             }
           >
-            + 添加步骤（{steps.length}/8）
+            {tf("+ 添加步骤（{n}/8）", "+ Add Step ({n}/8)", { n: steps.length })}
           </button>
           {guard.asking ? (
             <DiscardBar onDiscard={onClose} onKeep={() => guard.setAsking(false)} />
           ) : (
             <div className="rh-modal-footer-right">
               <button type="button" className="rh-btn" onClick={guard.requestClose}>
-                取消
+                {tr("取消", "Cancel")}
               </button>
               <button
                 type="button"
                 className="rh-btn is-primary"
                 onClick={() => onSave({ kind: "macro", target: title.trim(), steps })}
               >
-                保存动作链
+                {tr("保存动作链", "Save Macro")}
               </button>
             </div>
           )}
@@ -626,6 +701,7 @@ export function AddLayerModal({
   onClose: () => void;
   onCreate: (appId: string, name: string) => void;
 }) {
+  const { tr } = useI18n();
   const [appId, setAppId] = useState("");
   const [name, setName] = useState("");
   const [probing, setProbing] = useState(false);
@@ -657,29 +733,41 @@ export function AddLayerModal({
   };
 
   return (
-    <div className="rh-modal-backdrop" role="dialog" aria-modal="true" aria-label="新建应用覆盖层">
+    <div
+      className="rh-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={tr("新建应用覆盖层", "New App Override Layer")}
+    >
       <div className="rh-modal-card" style={{ width: "min(460px, 92vw)" }}>
         <div className="rh-modal-head">
-          <h3 className="rh-modal-title">新建应用覆盖层</h3>
+          <h3 className="rh-modal-title">{tr("新建应用覆盖层", "New App Override Layer")}</h3>
           <button type="button" className="rh-btn is-sm" onClick={onClose}>
-            关闭
+            {tr("关闭", "Close")}
           </button>
         </div>
 
         <p className="rh-card-caption">
-          为指定软件创建专属按键覆盖层；未重定义的按键自动继承全局默认。点「2.5 秒后抓取」后切到目标软件窗口即可自动读取。
+          {tr(
+            "为指定软件创建专属按键覆盖层；未重定义的按键自动继承全局默认。点「2.5 秒后抓取」后切到目标软件窗口即可自动读取。",
+            'Create app-specific key overrides; unassigned keys inherit the Global Default. Click "Capture in 2.5s" and switch to the target app to fill automatically.'
+          )}
         </p>
 
         <div className="rh-field-stack">
           <label className="rh-field-label" htmlFor="rh-layer-appid">
-            应用标识
+            {tr("应用标识", "App Identifier")}
           </label>
           <div style={{ display: "flex", gap: 8 }}>
             <input
               id="rh-layer-appid"
               className="rh-input"
               type="text"
-              placeholder={isMacPlatform(platform) ? "例如 com.microsoft.VSCode" : "例如 exe:code.exe"}
+              placeholder={
+                isMacPlatform(platform)
+                  ? tr("例如 com.microsoft.VSCode", "e.g. com.microsoft.VSCode")
+                  : tr("例如 exe:code.exe", "e.g. exe:code.exe")
+              }
               value={appId}
               onChange={(e) => setAppId(e.target.value)}
             />
@@ -689,20 +777,22 @@ export function AddLayerModal({
               disabled={probing}
               onClick={() => void handleCaptureForeground()}
             >
-              {probing ? "请切到目标窗口…" : "2.5 秒后抓取"}
+              {probing
+                ? tr("请切到目标窗口…", "Switch to target window…")
+                : tr("2.5 秒后抓取", "Capture in 2.5s")}
             </button>
           </div>
         </div>
 
         <div className="rh-field-stack">
           <label className="rh-field-label" htmlFor="rh-layer-name">
-            显示名称
+            {tr("显示名称", "Display Name")}
           </label>
           <input
             id="rh-layer-name"
             className="rh-input"
             type="text"
-            placeholder="例如：VS Code、剪映、浏览器"
+            placeholder={tr("例如：VS Code、剪映、浏览器", "e.g. VS Code, Premiere, Browser")}
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
@@ -712,7 +802,7 @@ export function AddLayerModal({
           <span />
           <div className="rh-modal-footer-right">
             <button type="button" className="rh-btn" onClick={onClose}>
-              取消
+              {tr("取消", "Cancel")}
             </button>
             <button
               type="button"
@@ -720,7 +810,7 @@ export function AddLayerModal({
               disabled={!appId.trim()}
               onClick={() => onCreate(appId.trim(), name.trim() || appId.trim())}
             >
-              创建应用层
+              {tr("创建应用层", "Create Layer")}
             </button>
           </div>
         </div>

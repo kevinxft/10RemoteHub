@@ -6,7 +6,7 @@ each under its own license. The G.722.1 and mSBC decoders (LGPL-2.1-or-later), t
 library on macOS (LGPL-2.1), the pinyin dictionary, the Bluetooth dongle firmware and
 VB-CABLE on Windows have their own notice files next to this one.
 
-Packages: 360  (license texts below are de-duplicated)
+Packages: 379  (license texts below are de-duplicated)
 
 Part 1 — packages
 -----------------
@@ -62,6 +62,7 @@ Rust crate: core-graphics-types 0.2.0 — MIT OR Apache-2.0 — https://github.c
 Rust crate: cpufeatures 0.2.17 — MIT OR Apache-2.0 — https://github.com/RustCrypto/utils
 Rust crate: cpufeatures 0.3.1 — MIT OR Apache-2.0 — https://github.com/RustCrypto/utils
 Rust crate: crc32fast 1.5.5 — MIT OR Apache-2.0 — https://github.com/srijs/rust-crc32fast
+Rust crate: crc32fast 1.5.6 — MIT OR Apache-2.0 — https://github.com/srijs/rust-crc32fast
 Rust crate: crossbeam-channel 0.5.17 — MIT OR Apache-2.0 — https://github.com/crossbeam-rs/crossbeam
 Rust crate: crossbeam-utils 0.8.23 — MIT OR Apache-2.0 — https://github.com/crossbeam-rs/crossbeam
 Rust crate: crypto-common 0.1.7 — MIT OR Apache-2.0 — https://github.com/RustCrypto/traits
@@ -365,11 +366,29 @@ Rust crate: zerotrie 0.2.5 — Unicode-3.0 — https://github.com/unicode-org/ic
 Rust crate: zerovec 0.11.9 — Unicode-3.0 — https://github.com/unicode-org/icu4x
 Rust crate: zerovec-derive 0.11.7 — Unicode-3.0 — https://github.com/unicode-org/icu4x
 Rust crate: zlib-rs 0.6.8 — Zlib — https://github.com/trifectatechfoundation/zlib-rs
+Rust crate: zlib-rs 0.6.9 — Zlib — https://github.com/trifectatechfoundation/zlib-rs
 Rust crate: zmij 1.0.23 — MIT — https://github.com/dtolnay/zmij
 npm package: @tauri-apps/api 2.11.1 — Apache-2.0 OR MIT — https://github.com/tauri-apps/tauri#readme
 npm package: react 19.3.1 — MIT — https://react.dev/
 npm package: react-dom 19.3.1 — MIT — https://react.dev/
 npm package: scheduler 0.28.0 — MIT — https://react.dev/
+npm package (embedded phone-editor H5): @dcloudio/uni-app 3.0.0-5010520260709002 — Apache-2.0 — https://github.com/dcloudio/uni-app
+npm package (embedded phone-editor H5): @dcloudio/uni-components 3.0.0-5010520260709002 — Apache-2.0 — https://github.com/dcloudio/uni-app
+npm package (embedded phone-editor H5): @dcloudio/uni-h5 3.0.0-5010520260709002 — Apache-2.0 — https://github.com/dcloudio/uni-app
+npm package (embedded phone-editor H5): @dcloudio/uni-h5-vue 3.0.0-5010520260709002 — Apache-2.0 — https://github.com/dcloudio/uni-app
+npm package (embedded phone-editor H5): @dcloudio/uni-i18n 3.0.0-5010520260709002 — Apache-2.0 — https://github.com/dcloudio/uni-app
+npm package (embedded phone-editor H5): @dcloudio/uni-shared 3.0.0-5010520260709002 — Apache-2.0 — https://github.com/dcloudio/uni-app
+npm package (embedded phone-editor H5): @intlify/core-base 9.14.5 — MIT — https://github.com/intlify/vue-i18n
+npm package (embedded phone-editor H5): @intlify/message-compiler 9.14.5 — MIT — https://github.com/intlify/vue-i18n
+npm package (embedded phone-editor H5): @intlify/shared 9.14.5 — MIT — https://github.com/intlify/vue-i18n
+npm package (embedded phone-editor H5): @vue/reactivity 3.5.47 — MIT — https://github.com/vuejs/core
+npm package (embedded phone-editor H5): @vue/runtime-core 3.5.47 — MIT — https://github.com/vuejs/core
+npm package (embedded phone-editor H5): @vue/runtime-dom 3.4.21 — MIT — https://github.com/vuejs/core
+npm package (embedded phone-editor H5): @vue/shared 3.4.21 — MIT — https://github.com/vuejs/core
+npm package (embedded phone-editor H5): safe-area-insets 1.4.1 — ISC — https://github.com/zhetengbiji/safeAreaInsets
+npm package (embedded phone-editor H5): vue 3.4.21 — MIT — https://github.com/vuejs/core
+npm package (embedded phone-editor H5): vue-i18n 9.14.5 — MIT — https://github.com/intlify/vue-i18n
+npm package (embedded phone-editor H5): vue-router 4.4.4 — MIT — https://github.com/vuejs/router
 
 Part 2 — license and notice texts
 ---------------------------------
@@ -705,7 +724,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 
 ------------------------------------------------------------------------
 
-Used by: anstream 1.0.0 (LICENSE-APACHE), anstyle 1.0.14 (LICENSE-APACHE), anstyle-parse 1.0.0 (LICENSE-APACHE), anstyle-query 1.1.5 (LICENSE-APACHE), anstyle-wincon 3.0.11 (LICENSE-APACHE), colorchoice 1.0.5 (LICENSE-APACHE), crc32fast 1.5.5 (LICENSE-APACHE), ctor 0.8.0 (LICENSE-APACHE), ctor-proc-macro 0.0.7 (LICENSE-APACHE), dpi 0.1.2 (LICENSE), dtor 0.3.0 (LICENSE-APACHE), dtor-proc-macro 0.0.6 (LICENSE-APACHE), foreign-types 0.5.0 (LICENSE-APACHE), foreign-types-macros 0.2.4 (LICENSE-APACHE), foreign-types-shared 0.3.1 (LICENSE-APACHE), hex 0.4.3 (LICENSE-APACHE), is_terminal_polyfill 1.70.2 (LICENSE-APACHE), json-patch 3.0.1 (LICENSE-APACHE), native-tls 0.2.18 (LICENSE-APACHE), once_cell_polyfill 1.70.2 (LICENSE-APACHE), tao 0.35.3 (LICENSE), toml 0.9.12+spec-1.1.0 (LICENSE-APACHE), toml_datetime 0.7.5+spec-1.1.0 (LICENSE-APACHE)
+Used by: anstream 1.0.0 (LICENSE-APACHE), anstyle 1.0.14 (LICENSE-APACHE), anstyle-parse 1.0.0 (LICENSE-APACHE), anstyle-query 1.1.5 (LICENSE-APACHE), anstyle-wincon 3.0.11 (LICENSE-APACHE), colorchoice 1.0.5 (LICENSE-APACHE), crc32fast 1.5.5 (LICENSE-APACHE), crc32fast 1.5.6 (LICENSE-APACHE), ctor 0.8.0 (LICENSE-APACHE), ctor-proc-macro 0.0.7 (LICENSE-APACHE), dpi 0.1.2 (LICENSE), dtor 0.3.0 (LICENSE-APACHE), dtor-proc-macro 0.0.6 (LICENSE-APACHE), foreign-types 0.5.0 (LICENSE-APACHE), foreign-types-macros 0.2.4 (LICENSE-APACHE), foreign-types-shared 0.3.1 (LICENSE-APACHE), hex 0.4.3 (LICENSE-APACHE), is_terminal_polyfill 1.70.2 (LICENSE-APACHE), json-patch 3.0.1 (LICENSE-APACHE), native-tls 0.2.18 (LICENSE-APACHE), once_cell_polyfill 1.70.2 (LICENSE-APACHE), tao 0.35.3 (LICENSE), toml 0.9.12+spec-1.1.0 (LICENSE-APACHE), toml_datetime 0.7.5+spec-1.1.0 (LICENSE-APACHE)
 
 Apache License
                            Version 2.0, January 2004
@@ -3162,7 +3181,7 @@ DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
 
-Used by: crc32fast 1.5.5 (LICENSE-MIT)
+Used by: crc32fast 1.5.5 (LICENSE-MIT), crc32fast 1.5.6 (LICENSE-MIT)
 
 MIT License
 
@@ -4991,7 +5010,7 @@ SOFTWARE.
 
 ------------------------------------------------------------------------
 
-Used by: embed_plist 1.2.2 (LICENSE-APACHE), lru-slab 0.1.3 (LICENSE-APACHE), quinn 0.11.12 (LICENSE-APACHE), quinn-proto 0.11.19 (LICENSE-APACHE), quinn-udp 0.5.16 (LICENSE-APACHE), serialize-to-javascript 0.1.2 (LICENSE-APACHE), serialize-to-javascript-impl 0.1.2 (LICENSE-APACHE), siphasher 1.0.4 (LICENSE-APACHE), tinyvec 1.13.3 (LICENSE-APACHE.md), utf8_iter 1.1.0 (LICENSE-APACHE), utf_types 1.0.0 (LICENSE-APACHE), zeroize 1.9.2 (LICENSE-APACHE)
+Used by: embed_plist 1.2.2 (LICENSE-APACHE), lru-slab 0.1.3 (LICENSE-APACHE), quinn 0.11.12 (LICENSE-APACHE), quinn-proto 0.11.19 (LICENSE-APACHE), quinn-udp 0.5.16 (LICENSE-APACHE), serialize-to-javascript 0.1.2 (LICENSE-APACHE), serialize-to-javascript-impl 0.1.2 (LICENSE-APACHE), siphasher 1.0.4 (LICENSE-APACHE), tinyvec 1.13.3 (LICENSE-APACHE.md), utf8_iter 1.1.0 (LICENSE-APACHE), utf_types 1.0.0 (LICENSE-APACHE), zeroize 1.9.2 (LICENSE-APACHE), @dcloudio/uni-app 3.0.0-5010520260709002 (LICENSE), @dcloudio/uni-components 3.0.0-5010520260709002 (LICENSE), @dcloudio/uni-h5 3.0.0-5010520260709002 (LICENSE), @dcloudio/uni-h5-vue 3.0.0-5010520260709002 (LICENSE), @dcloudio/uni-i18n 3.0.0-5010520260709002 (LICENSE), @dcloudio/uni-shared 3.0.0-5010520260709002 (LICENSE)
 
 Apache License
                            Version 2.0, January 2004
@@ -13580,7 +13599,7 @@ DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
 
-Used by: zlib-rs 0.6.8 (LICENSE)
+Used by: zlib-rs 0.6.8 (LICENSE), zlib-rs 0.6.9 (LICENSE)
 
 (C) 2024 Trifecta Tech Foundation
 
@@ -13630,6 +13649,89 @@ SOFTWARE.
 
 ------------------------------------------------------------------------
 
+Used by: @dcloudio/uni-app 3.0.0-5010520260709002 (LICENSE.md), @dcloudio/uni-components 3.0.0-5010520260709002 (LICENSE.md), @dcloudio/uni-h5 3.0.0-5010520260709002 (LICENSE.md), @dcloudio/uni-h5-vue 3.0.0-5010520260709002 (LICENSE.md), @dcloudio/uni-i18n 3.0.0-5010520260709002 (LICENSE.md), @dcloudio/uni-shared 3.0.0-5010520260709002 (LICENSE.md)
+
+[https://dcloud.io/license/uni-app.html](https://dcloud.io/license/uni-app.html)
+
+------------------------------------------------------------------------
+
+Used by: @intlify/core-base 9.14.5 (LICENSE), @intlify/message-compiler 9.14.5 (LICENSE), @intlify/shared 9.14.5 (LICENSE), vue-i18n 9.14.5 (LICENSE)
+
+The MIT License (MIT)
+
+Copyright (c) 2020 kazuya kawaguchi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------
+
+Used by: @vue/reactivity 3.5.47 (LICENSE), @vue/runtime-core 3.5.47 (LICENSE), @vue/runtime-dom 3.4.21 (LICENSE), @vue/shared 3.4.21 (LICENSE), vue 3.4.21 (LICENSE)
+
+The MIT License (MIT)
+
+Copyright (c) 2018-present, Yuxi (Evan) You
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+------------------------------------------------------------------------
+
+Used by: vue-router 4.4.4 (LICENSE)
+
+The MIT License (MIT)
+
+Copyright (c) 2019-present Eduardo San Martin Morote
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------
+
 Packages that ship no license file (their declared license applies, see Part 1):
 
   alloc-stdlib 0.2.4 — BSD-3-Clause
@@ -13653,3 +13755,4 @@ Packages that ship no license file (their declared license applies, see Part 1):
   webview2-com 0.38.2 — MIT
   webview2-com-macros 0.8.1 — MIT
   webview2-com-sys 0.38.2 — MIT
+  safe-area-insets 1.4.1 — ISC

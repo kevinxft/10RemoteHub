@@ -21,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 V1 = ROOT / "v1"
 DESKTOP = V1 / "apps" / "desktop"
+PHONE_EDITOR_LICENSES = DESKTOP / "public" / "phone-editor" / "THIRD_PARTY_LICENSES.json"
 WORKSPACES = [V1, DESKTOP / "src-tauri"]
 TARGETS = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc"]
 LICENSE_PREFIXES = ("license", "licence", "copying", "notice", "copyright", "unlicense", "authors")
@@ -87,14 +88,34 @@ def npm_packages() -> dict[tuple[str, str], dict]:
     return packages
 
 
+def phone_editor_packages() -> dict[tuple[str, str], dict]:
+    if not PHONE_EDITOR_LICENSES.is_file():
+        return {}
+    data = json.loads(PHONE_EDITOR_LICENSES.read_text(encoding="utf-8"))
+    packages: dict[tuple[str, str], dict] = {}
+    for entry in data.get("packages", []):
+        key = (entry["name"], entry["version"])
+        packages.setdefault(key, {
+            "ecosystem": entry.get("ecosystem") or "npm package (embedded phone-editor H5)",
+            "name": entry["name"],
+            "version": entry["version"],
+            "license": entry.get("license") or "UNKNOWN",
+            "source": entry.get("source") or f"https://www.npmjs.com/package/{entry['name']}",
+            "dir": None,
+            "inline_texts": entry.get("license_texts") or {},
+        })
+    return packages
+
+
 def main() -> None:
-    packages = {**cargo_packages(), **npm_packages()}
+    packages = {**cargo_packages(), **npm_packages(), **phone_editor_packages()}
     texts: dict[str, dict] = {}
     missing = []
     for key in sorted(packages, key=lambda k: (packages[k]["ecosystem"], k[0].lower(), k[1])):
         pkg = packages[key]
         files = license_files(pkg["dir"]) if pkg["dir"] else []
-        if not files:
+        inline_texts = pkg.get("inline_texts") or {}
+        if not files and not inline_texts:
             missing.append(pkg)
         for f in files:
             raw = f.read_text(encoding="utf-8", errors="replace")
@@ -102,6 +123,11 @@ def main() -> None:
             digest = hashlib.sha256(body.encode()).hexdigest()
             entry = texts.setdefault(digest, {"body": body, "users": []})
             entry["users"].append(f"{pkg['name']} {pkg['version']} ({f.name})")
+        for fname, raw in sorted(inline_texts.items()):
+            body = "\n".join(line.rstrip() for line in raw.splitlines()).strip()
+            digest = hashlib.sha256(body.encode()).hexdigest()
+            entry = texts.setdefault(digest, {"body": body, "users": []})
+            entry["users"].append(f"{pkg['name']} {pkg['version']} ({fname})")
 
     lines = [
         "10RemoteHub — third-party notices",

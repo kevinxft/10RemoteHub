@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import builtInRemoteIllustration from "../assets/remote-tv.png";
 import { computeCanvasLayout } from "../canvasLayout";
+import { useI18n } from "../i18n";
 import { buttonHasAnyAction, calloutMeta, isButtonConfigurable } from "../presentation";
 import type { AppLayerData, ButtonData, ProfileData } from "../types";
 
@@ -58,6 +59,7 @@ export function RemoteCanvas({
   onRegionDragged,
   onRequestPhotoUpload,
 }: RemoteCanvasProps) {
+  const { locale, tr, tf } = useI18n();
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 640, height: 560 });
   const [aspect, setAspect] = useState(0.38);
@@ -91,7 +93,7 @@ export function RemoteCanvas({
       map.set(btn.id, { ...calloutMeta(btn, layer, commonMap, platform), button: btn });
     }
     return map;
-  }, [profile.buttons, layer, commonMap, platform]);
+  }, [profile.buttons, layer, commonMap, platform, locale]);
 
   const layout = useMemo(
     () =>
@@ -211,7 +213,7 @@ export function RemoteCanvas({
       ref={stageRef}
       tabIndex={0}
       role="region"
-      aria-label="遥控器按键图；方向键切换按键，Enter 编辑动作"
+      aria-label={tr("遥控器按键图；方向键切换按键，Enter 编辑动作", "Remote key diagram; arrow keys switch buttons, Enter edits action")}
       className={`rh-canvas-stage ${editMode ? "is-edit" : ""}`}
       onKeyDown={handleStageKeyDown}
       onPointerDown={handlePointerDown}
@@ -223,7 +225,7 @@ export function RemoteCanvas({
       {photoSrc ? (
         <img
           src={photoSrc}
-          alt="遥控器照片"
+          alt={tr("遥控器照片", "Remote photo")}
           className="rh-canvas-photo"
           style={{
             left: layout.imageRect.x,
@@ -248,10 +250,10 @@ export function RemoteCanvas({
             height: layout.imageRect.height,
           }}
         >
-          <span>还没有遥控器照片</span>
+          <span>{tr("还没有遥控器照片", "No remote photo yet")}</span>
           {onRequestPhotoUpload && (
             <button type="button" className="rh-btn is-sm" onClick={onRequestPhotoUpload}>
-              导入照片…
+              {tr("导入照片…", "Import Photo…")}
             </button>
           )}
         </div>
@@ -458,12 +460,12 @@ export function RemoteCanvas({
         const { keyPart, actionPart } = splitCalloutLabel(meta.text);
 
         const tipSuffix = !configurable
-          ? "此键不能设置"
+          ? tr("此键不能设置", "This key cannot be configured")
           : layer
             ? meta.overridden
-              ? `「${layer.name}」专属覆盖 · 点击编辑或恢复继承`
-              : "继承全局默认 · 点击可设为此应用专属动作"
-            : "点击选择此键，在右侧分配动作";
+              ? tf("「{name}」专属覆盖 · 点击编辑或恢复继承", "Override for \"{name}\" · click to edit or restore default", { name: layer.name })
+              : tr("继承全局默认 · 点击可设为此应用专属动作", "Inherits global default · click to override for this app")
+            : tr("点击选择此键，在右侧分配动作", "Click to select this key and assign an action on the right");
 
         return (
           <button

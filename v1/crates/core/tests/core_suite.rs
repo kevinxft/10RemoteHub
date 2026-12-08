@@ -2387,3 +2387,54 @@ fn mouse_move_serde_and_opener_conflict_validation() {
     };
     assert!(dup.validate(Some("darwin")).is_err());
 }
+
+#[test]
+fn full_104_key_chords_and_multi_key_selections_validate_cleanly() {
+    use remotehub_core::model::validate_keys;
+
+    // Common manual selections from the 104-key picker (Issue #13: Win+H, Ctrl+Shift+1, bare H)
+    for chord in [
+        vec!["h".to_string()],
+        vec!["cmd".to_string(), "h".to_string()],
+        vec!["ctrl".to_string(), "shift".to_string(), "1".to_string()],
+        vec!["ctrl".to_string(), "alt".to_string(), "rcmd".to_string()],
+        vec!["num_lock".to_string(), "num_7".to_string(), "num_enter".to_string()],
+    ] {
+        assert!(validate_keys(&chord, false, Some("win32")).is_ok(), "{chord:?}");
+        assert!(validate_keys(&chord, false, Some("darwin")).is_ok(), "{chord:?}");
+    }
+
+    // Selecting all 104 keys of a Windows 104-key keyboard at once
+    let mut all_win_104: Vec<String> = vec![
+        "esc", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+        "`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "backspace",
+        "tab", "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "[", "]", "\\",
+        "caps_lock", "a", "s", "d", "f", "g", "h", "j", "k", "l", ";", "'", "enter",
+        "shift", "z", "x", "c", "v", "b", "n", "m", ",", ".", "/", "rshift",
+        "ctrl", "cmd", "alt", "space", "ralt", "rcmd", "menu", "rctrl",
+        "print_screen", "scroll_lock", "pause",
+        "insert", "home", "pageup", "delete", "end", "pagedown",
+        "up", "left", "down", "right",
+        "num_lock", "num_div", "num_mul", "num_sub",
+        "num_7", "num_8", "num_9", "num_add",
+        "num_4", "num_5", "num_6",
+        "num_1", "num_2", "num_3", "num_enter",
+        "num_0", "num_dec",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    assert_eq!(all_win_104.len(), 104);
+    assert!(validate_keys(&all_win_104, false, Some("win32")).is_ok());
+
+    // On macOS, the top-right 3 keys are F13/F14/F15 instead of PrtSc/ScrLk/Pause
+    for k in &mut all_win_104 {
+        match k.as_str() {
+            "print_screen" => *k = "f13".to_string(),
+            "scroll_lock" => *k = "f14".to_string(),
+            "pause" => *k = "f15".to_string(),
+            _ => {}
+        }
+    }
+    assert!(validate_keys(&all_win_104, false, Some("darwin")).is_ok());
+}

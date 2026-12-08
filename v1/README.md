@@ -1,20 +1,24 @@
+<p align="right"><strong>简体中文</strong> | <a href="README.en.md">English</a></p>
+
 # 10RemoteHub 1.0 源码导航
 
-1.0 是 Rust + Tauri 重写版，当前为 `1.0.0-alpha.59` 测试版。用户使用、安装、权限、隐私和已知限制统一看[根目录 README](../README.md)；安装包从 [GitHub Releases](https://github.com/yizhixiaoheigou/10RemoteHub/releases) 获取。
+1.0 是 Rust + Tauri 重写版，当前为 `1.0.0-alpha.60` 测试版。用户使用、安装、权限、隐私和已知限制统一看[根目录 README](../README.md)；安装包从 [GitHub Releases](https://github.com/yizhixiaoheigou/10RemoteHub/releases) 获取。
 
 ## 源码目录
 
 | 路径 | 内容 |
 |---|---|
 | `apps/desktop/` | Tauri v2 桌面程序，React + TypeScript + Vite 前端，以及 macOS / Windows 打包脚本 |
-| `apps/android/`、`apps/ios/` | 移动端雏形，不属于当前桌面测试版的发布范围 |
+| `apps/android/` | 原生 Android 客户端（Kotlin + Jetpack Compose + Rust JNI），支持蓝牙与 2.4G USB OTG 遥控器 |
+| `apps/ios/` | iOS 端早期雏形，不属于当前发布范围 |
 | `crates/core/` | 配置、协议、手势、九键/九宫格、照片校正和脱敏诊断等共享核心 |
 | `crates/runtime/` | 按键分发、语音会话、聊天聚焦和平台运行时 |
-| `crates/hal-macos/`、`crates/hal-windows/` | 各平台采集、输入、音频与系统组件适配 |
+| `crates/hal-macos/`、`crates/hal-windows/`、`crates/hal-linux/` | 各桌面平台采集、输入、音频与系统组件适配 |
 | `crates/ble-hci-direct/` | 外接 USB 蓝牙棒直连栈与固件说明 |
+| `crates/phone-remote/` | 微信 / 手机局域网扫码遥控电脑服务与内嵌面板编辑器协议 |
+| `crates/ffi-mobile/` | 移动端 Rust 核心 JNI / C FFI 桥接层 |
 | `crates/cli/` | `10remotehub-cli`，供用户和 AI 安全查看、修改配置 |
 | `crates/codec-*/` | 独立语音解码器及各自许可 |
-| `crates/ffi-mobile/`、`crates/hal-linux/` | 尚未完成的平台边界或占位实现 |
 | `scripts/` | 第三方许可清单、发布清单和专项研究工具 |
 | `docs/` | 遥控器实测、旧版功能对照和文案/消融约束 |
 

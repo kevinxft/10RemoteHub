@@ -3,9 +3,15 @@ set -e
 
 RULES_PATH="/etc/udev/rules.d/70-10remotehub.rules"
 cat > "${RULES_PATH}" <<'EOF'
-# 10RemoteHub USB receiver & uinput permissions (installed automatically)
+# 10RemoteHub USB receiver, external BT dongles & uinput permissions (installed automatically)
 SUBSYSTEM=="usb", ATTR{idVendor}=="0416", ATTR{idProduct}=="0602", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0416", ATTRS{idProduct}=="0602", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="input", ATTRS{idVendor}=="0416", ATTRS{idProduct}=="0602", MODE="0660", TAG+="uaccess"
+# External USB Bluetooth dongles for direct BLE remote connection
+SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="8771", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="b761", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0a12", ATTR{idProduct}=="0001", MODE="0660", TAG+="uaccess"
+# Kernel uinput virtual keyboard/mouse for X11 & Wayland key injection
 KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", TAG+="uaccess", OPTIONS+="static_node=uinput"
 EOF
 

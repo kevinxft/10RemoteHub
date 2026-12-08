@@ -1016,6 +1016,63 @@ pub(crate) mod native {
     }
 
     pub fn pick_path_dialog(kind: &str) -> Result<Option<String>, String> {
+        if kind == "folder" {
+            #[repr(C)]
+            struct BrowseInfoW {
+                hwnd_owner: HWND,
+                pidl_root: *const c_void,
+                psz_display_name: *mut u16,
+                lpsz_title: *const u16,
+                ul_flags: u32,
+                lpfn: *const c_void,
+                l_param: isize,
+                i_image: i32,
+            }
+            #[link(name = "shell32")]
+            unsafe extern "system" {
+                fn SHBrowseForFolderW(lpbi: *mut BrowseInfoW) -> *mut c_void;
+                fn SHGetPathFromIDListW(pidl: *const c_void, psz_path: *mut u16) -> i32;
+            }
+            #[link(name = "ole32")]
+            unsafe extern "system" {
+                fn CoInitializeEx(pv_reserved: *mut c_void, dw_coinit: u32) -> i32;
+                fn CoUninitialize();
+                fn CoTaskMemFree(pv: *mut c_void);
+            }
+            let hr = unsafe { CoInitializeEx(ptr::null_mut(), 0x2) };
+            let mut disp = vec![0u16; 260];
+            let title = to_wide("选择要打开的文件夹");
+            // BIF_RETURNONLYFSDIRS (0x0001) | BIF_NEWDIALOGSTYLE (0x0040)
+            let mut bi = BrowseInfoW {
+                hwnd_owner: ptr::null_mut(),
+                pidl_root: ptr::null(),
+                psz_display_name: disp.as_mut_ptr(),
+                lpsz_title: title.as_ptr(),
+                ul_flags: 0x0001 | 0x0040,
+                lpfn: ptr::null(),
+                l_param: 0,
+                i_image: 0,
+            };
+            let pidl = unsafe { SHBrowseForFolderW(&mut bi) };
+            let result = if pidl.is_null() {
+                Ok(None)
+            } else {
+                let mut path_buf = vec![0u16; 1024];
+                let ok = unsafe { SHGetPathFromIDListW(pidl, path_buf.as_mut_ptr()) };
+                unsafe { CoTaskMemFree(pidl) };
+                if ok == 0 {
+                    Ok(None)
+                } else {
+                    let len = path_buf.iter().position(|&c| c == 0).unwrap_or(path_buf.len());
+                    let path = String::from_utf16_lossy(&path_buf[..len]).trim().to_string();
+                    Ok((!path.is_empty()).then_some(path))
+                }
+            };
+            if hr == 0 || hr == 1 {
+                unsafe { CoUninitialize() };
+            }
+            return result;
+        }
         #[repr(C)]
         struct OpenFileNameW {
             l_struct_size: u32,

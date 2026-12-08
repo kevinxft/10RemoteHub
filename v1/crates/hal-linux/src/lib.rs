@@ -1,21 +1,14 @@
 //! Linux & Android-Root HAL (`remotehub-hal-linux`).
 
 pub mod evdev_uinput;
+pub mod linux_audio;
+pub mod linux_backend;
+pub mod linux_desktop;
 
-pub use evdev_uinput::{evdev_code_to_trigger, generate_udev_rules};
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn evdev_maps_standard_and_vendor_codes_and_generates_udev_rules() {
-        assert_eq!(evdev_code_to_trigger(103), "hid:7:82");
-        assert_eq!(evdev_code_to_trigger(115), "hid:12:233");
-        assert_eq!(evdev_code_to_trigger(582), "ev:582");
-        let rules = generate_udev_rules();
-        assert!(rules.contains("0416"));
-        assert!(rules.contains("0602"));
-        assert!(rules.contains("uinput"));
-    }
-}
+pub use evdev_uinput::{
+    EvdevDeviceInfo, EvdevTarget, LinuxEvdevReader, UinputInjector, enumerate_linux_hid_devices,
+    evdev_code_to_trigger, generate_udev_rules, key_name_to_evdev,
+};
+pub use linux_audio::{LINUX_FEED_DESC, LINUX_FEED_NODE, LINUX_MIC_DESC, LINUX_MIC_NODE, LinuxAudioBridge};
+pub use linux_backend::LinuxPlatformBackend;
+pub use linux_desktop::{build_autostart_desktop_entry, is_wayland_session};

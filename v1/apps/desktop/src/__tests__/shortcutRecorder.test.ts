@@ -130,3 +130,88 @@ describe("right-hand modifier triggers", () => {
     expect(keyLabel(["ralt"], "win32")).toBe("右 Alt");
   });
 });
+
+describe("104-key visual keyboard picker & multi-key ordering", () => {
+  it("builds an exact 104-key non-overlapping physical grid on Windows, macOS, and Linux", async () => {
+    const { buildKeyboard104Specs, buildKeyboard104Tokens } = await import(
+      "../components/ShortcutRecorder"
+    );
+    for (const platform of ["win32", "darwin", "linux"]) {
+      const specs = buildKeyboard104Specs(platform);
+      const tokens = buildKeyboard104Tokens(platform);
+      expect(specs).toHaveLength(104);
+      expect(new Set(tokens).size).toBe(104);
+
+      const occupied = new Set<string>();
+      for (const s of specs) {
+        const rows = s.rowSpan ?? 1;
+        for (let r = s.rowStart; r < s.rowStart + rows; r += 1) {
+          for (let c = s.colStart; c < s.colStart + s.colSpan; c += 1) {
+            expect(c).toBeGreaterThanOrEqual(1);
+            expect(c).toBeLessThanOrEqual(92);
+            const cell = `${r}:${c}`;
+            expect(occupied.has(cell)).toBe(false);
+            occupied.add(cell);
+          }
+        }
+      }
+    }
+
+    const macTokens = buildKeyboard104Tokens("darwin");
+    expect(macTokens).toContain("f13");
+    expect(macTokens).toContain("f14");
+    expect(macTokens).toContain("f15");
+    expect(macTokens).not.toContain("print_screen");
+
+    const winTokens = buildKeyboard104Tokens("win32");
+    expect(winTokens).toContain("print_screen");
+    expect(winTokens).toContain("scroll_lock");
+    expect(winTokens).toContain("pause");
+  });
+
+  it("orders modifiers ahead of main keys regardless of click order and supports all 104 keys", async () => {
+    const { buildKeyboard104Tokens, orderSelectedKeys } = await import(
+      "../components/ShortcutRecorder"
+    );
+    const { keyLabel } = await import("../presentation");
+    const { setLanguagePref } = await import("../i18n");
+
+    expect(orderSelectedKeys(["h"], "win32")).toEqual(["h"]);
+    expect(orderSelectedKeys(["h", "cmd"], "win32")).toEqual(["cmd", "h"]);
+    expect(formatChordReadable(orderSelectedKeys(["h", "cmd"], "win32"), "win32")).toBe(
+      "Win + H"
+    );
+    expect(orderSelectedKeys(["1", "shift", "ctrl"], "win32")).toEqual([
+      "ctrl",
+      "shift",
+      "1",
+    ]);
+
+    const allWin = orderSelectedKeys(buildKeyboard104Tokens("win32"), "win32");
+    expect(allWin).toHaveLength(104);
+    expect(allWin.slice(0, 8)).toEqual([
+      "ctrl",
+      "alt",
+      "shift",
+      "cmd",
+      "rctrl",
+      "ralt",
+      "rshift",
+      "rcmd",
+    ]);
+    expect(formatChordReadable(allWin, "win32")).toContain("104");
+    expect(keyLabel(allWin, "win32")).toContain("104");
+
+    setLanguagePref("en");
+    try {
+      for (const tok of allWin) {
+        expect(formatKeycapToken(tok, "win32")).not.toMatch(/[\u4e00-\u9fff]/);
+        expect(formatKeycapToken(tok, "darwin")).not.toMatch(/[\u4e00-\u9fff]/);
+      }
+      expect(formatChordReadable(allWin, "win32")).not.toMatch(/[\u4e00-\u9fff]/);
+      expect(keyLabel(allWin, "win32")).not.toMatch(/[\u4e00-\u9fff]/);
+    } finally {
+      setLanguagePref("zh-CN");
+    }
+  });
+});

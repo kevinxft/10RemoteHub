@@ -10,8 +10,10 @@ import {
   hudReportSize,
   listCommonActions,
   loadLibrarySnapshot,
+  subscribeLocaleChanged,
   subscribeRuntimeEvents,
 } from "../api";
+import { initLocaleFromSettings, parseLanguagePref, setLanguagePref } from "../i18n";
 import type { CommonActionEntry, HudSnapshot, RemoteLibraryData } from "../types";
 import { HudOverlay } from "./HudOverlay";
 
@@ -32,6 +34,7 @@ export function HudWindow() {
     void loadLibrarySnapshot()
       .then(({ library }) => {
         setLibrary(library);
+        initLocaleFromSettings(library.settings);
         const p = (library.settings?.input_overlays ?? {}) as Record<string, unknown>;
         const op = typeof p.opacity === "number" ? Math.min(100, Math.max(65, p.opacity)) : 88;
         setPrefs({ opacity: op, compact: p.nine_compact === true });
@@ -68,6 +71,7 @@ export function HudWindow() {
     loadPrefs();
     void listCommonActions().then(setCommonActions);
     let unlisten: (() => void) | undefined;
+    let unlistenLocale: (() => void) | undefined;
     void subscribeRuntimeEvents((note) => {
       if (note.type === "hud_changed") {
         setHud(note as unknown as HudSnapshot);
@@ -77,9 +81,15 @@ export function HudWindow() {
     }).then((fn) => {
       unlisten = fn;
     });
+    void subscribeLocaleChanged((loc) => {
+      setLanguagePref(parseLanguagePref(loc), { persistStorage: false });
+    }).then((fn) => {
+      unlistenLocale = fn;
+    });
 
     return () => {
       unlisten?.();
+      unlistenLocale?.();
       document.documentElement.classList.remove("rh-hud-window");
       document.body.classList.remove("rh-hud-window");
     };

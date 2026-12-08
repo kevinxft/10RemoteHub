@@ -38,4 +38,9 @@ class RemoteImeService : InputMethodService() {
         if (activeInstance === this) activeInstance = null
         super.onDestroy()
     }
+
+    override fun onEvaluateInputViewShown(): Boolean {
+        super.onEvaluateInputViewShown()
+        return false
+    }
 }

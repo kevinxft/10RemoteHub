@@ -247,4 +247,223 @@ class CopyContractTest {
         assertTrue(svc.processKeyEdge(true, true, 20, 0 /* ACTION_DOWN */, 1, bound) { _, _ -> true })
         assertTrue(svc.processKeyEdge(true, true, 20, 1 /* ACTION_UP */, 0, bound) { _, _ -> true })
     }
+
+    @Test
+    fun vendorKeysWithZeroKeyCodeRemainDistinctByScanCode() {
+        val youtube = org.remotehub.android.core.AndroidKeyBinding(
+            keyCode = 0,
+            scanCode = 190,
+            trigger = org.remotehub.android.core.AndroidKeyCatalog.makeTrigger(0, 190),
+            keyName = "YouTube",
+        )
+        val netflix = org.remotehub.android.core.AndroidKeyBinding(
+            keyCode = 0,
+            scanCode = 191,
+            trigger = org.remotehub.android.core.AndroidKeyCatalog.makeTrigger(0, 191),
+            keyName = "Netflix",
+        )
+        assertTrue(youtube.trigger != netflix.trigger)
+        assertTrue(youtube.matchesKey(0, 190, youtube.trigger))
+        assertFalse(youtube.matchesKey(0, 191, netflix.trigger))
+        assertTrue(netflix.matchesKey(0, 191, netflix.trigger))
+        val svc = RemoteAccessibilityService()
+        assertTrue(
+            svc.processKeyEdge(
+                enabled = true,
+                isExternalDevice = true,
+                keyCode = 0,
+                scanCode = 190,
+                action = 0,
+                repeatCount = 0,
+                boundKeys = emptySet(),
+                boundScanCodes = setOf(190),
+            ) { _, sc, _ -> sc == 190 }
+        )
+        assertFalse(
+            svc.processKeyEdge(
+                enabled = true,
+                isExternalDevice = true,
+                keyCode = 0,
+                scanCode = 191,
+                action = 0,
+                repeatCount = 0,
+                boundKeys = emptySet(),
+                boundScanCodes = setOf(190),
+            ) { _, _, _ -> true }
+        )
+    }
+
+    @Test
+    fun cursorModeControlKeysAndAccelerationBehavePredictably() {
+        assertTrue(RemoteAccessibilityService.isCursorControlKey(19 /* DPAD_UP */))
+        assertTrue(RemoteAccessibilityService.isCursorControlKey(20 /* DPAD_DOWN */))
+        assertTrue(RemoteAccessibilityService.isCursorControlKey(21 /* DPAD_LEFT */))
+        assertTrue(RemoteAccessibilityService.isCursorControlKey(22 /* DPAD_RIGHT */))
+        assertTrue(RemoteAccessibilityService.isCursorControlKey(23 /* DPAD_CENTER */))
+        assertTrue(RemoteAccessibilityService.isCursorControlKey(66 /* ENTER */))
+        assertTrue(RemoteAccessibilityService.isCursorControlKey(4 /* BACK */))
+        // Volume / vendor keys must NOT be hijacked by cursor mode so Doubao HOLD_POINT keeps working!
+        assertFalse(RemoteAccessibilityService.isCursorControlKey(24 /* VOLUME_UP */))
+        assertFalse(RemoteAccessibilityService.isCursorControlKey(0 /* KEYCODE_UNKNOWN / #426 */))
+
+        val startStep = RemoteAccessibilityService.computeCursorFrameStepPx(0L, 1200, 1.0f)
+        val midStep = RemoteAccessibilityService.computeCursorFrameStepPx(325L, 1200, 1.0f)
+        val fullStep = RemoteAccessibilityService.computeCursorFrameStepPx(800L, 1200, 1.0f)
+        assertTrue("Cursor must accelerate smoothly while held", startStep < midStep && midStep < fullStep)
+
+        val slowStep = RemoteAccessibilityService.computeCursorFrameStepPx(500L, 1200, 0.65f)
+        val fastStep = RemoteAccessibilityService.computeCursorFrameStepPx(500L, 1200, 1.45f)
+        assertTrue("Speed scale must adjust step proportionally", slowStep < fastStep)
+
+        assertEquals(
+            org.remotehub.android.core.AndroidKeyAction.CURSOR_TOGGLE,
+            org.remotehub.android.core.AndroidKeyAction.fromId("cursor_toggle"),
+        )
+        assertEquals(
+            org.remotehub.android.core.AndroidKeyAction.HUD_TOGGLE,
+            org.remotehub.android.core.AndroidKeyAction.fromId("hud_toggle"),
+        )
+
+        // Photo HUD callout relaxation MUST eliminate overlaps and stay within canvas bounds
+        val relaxed = RemoteAccessibilityService.layoutCalloutVerticalPositions(
+            desiredCenters = listOf(100f, 105f, 110f, 390f),
+            heights = listOf(40f, 40f, 40f, 40f),
+            minY = 10f,
+            maxY = 400f,
+            gap = 8f,
+        )
+        assertEquals(4, relaxed.size)
+        for (i in 1 until relaxed.size) {
+            assertTrue(
+                "Callout $i must not overlap callout ${i - 1}",
+                relaxed[i] >= relaxed[i - 1] + 40f + 7.9f,
+            )
+        }
+        assertTrue(relaxed.first() >= 10f)
+        assertTrue(relaxed.last() + 40f <= 400.1f)
+
+        // Transient system overlays must not clobber active App Layers
+        assertTrue(RemoteAccessibilityService.isTransientOverlayPackage("com.miui.screenshot"))
+        assertTrue(RemoteAccessibilityService.isTransientOverlayPackage("com.bytedance.android.doubaoime"))
+        assertFalse(RemoteAccessibilityService.isTransientOverlayPackage("com.ss.android.ugc.aweme"))
+        assertFalse(RemoteAccessibilityService.isTransientOverlayPackage("com.tencent.weread"))
+
+        // Multi-brand OEM detection
+        assertEquals(
+            org.remotehub.android.ui.AndroidOemBrand.XIAOMI,
+            org.remotehub.android.ui.OemPermissionCatalog.detectBrand("Xiaomi", "Xiaomi"),
+        )
+        assertEquals(
+            org.remotehub.android.ui.AndroidOemBrand.HUAWEI_HONOR,
+            org.remotehub.android.ui.OemPermissionCatalog.detectBrand("HUAWEI", "HONOR"),
+        )
+        assertEquals(
+            org.remotehub.android.ui.AndroidOemBrand.OPPO_FAMILY,
+            org.remotehub.android.ui.OemPermissionCatalog.detectBrand("OnePlus", "OnePlus"),
+        )
+        assertEquals(
+            org.remotehub.android.ui.AndroidOemBrand.VIVO_FAMILY,
+            org.remotehub.android.ui.OemPermissionCatalog.detectBrand("vivo", "iQOO"),
+        )
+        assertEquals(
+            org.remotehub.android.ui.AndroidOemBrand.SAMSUNG,
+            org.remotehub.android.ui.OemPermissionCatalog.detectBrand("samsung", "samsung"),
+        )
+        assertEquals(
+            org.remotehub.android.ui.AndroidOemBrand.GENERIC_TABLET,
+            org.remotehub.android.ui.OemPermissionCatalog.detectBrand("Lenovo", "Lenovo"),
+        )
+
+        // USB OTG garbled product name sanitization & HID friendly key names
+        assertEquals(
+            "2.4G USB 遥控器接收器",
+            org.remotehub.android.core.RemoteSessionController.sanitizeUsbProductName("???????? ????", 0x0416, 0x0602),
+        )
+        assertEquals(
+            "2.4G USB 遥控器接收器",
+            org.remotehub.android.core.RemoteSessionController.sanitizeUsbProductName("?????", 0x1234, 0x5678),
+        )
+        assertEquals(
+            "确认 / OK",
+            org.remotehub.android.core.AndroidKeyCatalog.friendlyKeyName(0, 0, "hid:12:65"),
+        )
+        assertEquals(
+            "# 键",
+            org.remotehub.android.core.AndroidKeyCatalog.friendlyKeyName(0, 0, "hid:7:204"),
+        )
+    }
+
+    @Test
+    fun nineKeyDictionaryAndCompositionSupportPinyinAbcNumberSymbolsAndSmartSplice() {
+        val dictFile = java.io.File("src/main/assets/pinyin-simp-dictionary.txt")
+        assertTrue("Bundled Pinyin dictionary asset must exist", dictFile.exists())
+        val dict = dictFile.inputStream().use { org.remotehub.android.core.NineKeyDictionary.loadFromStream(it) }
+
+        val nihao = dict.lookup("64426")
+        assertTrue("64426 must yield 你好", nihao.any { it.text == "你好" })
+
+        var fakeClock = 1000L
+        val comp = org.remotehub.android.core.NineKeyComposition(
+            dictionaryProvider = { dict },
+            clockMs = { fakeClock },
+        )
+        for (ch in "64426") {
+            assertNull(comp.enterDigit(ch))
+        }
+        val picked = comp.confirmation()
+        assertEquals("你好", picked?.text)
+        comp.accept(picked!!)
+        assertEquals("", comp.text)
+
+        // Symbol picker via * and backspace/exit via goBack
+        comp.openOrNextSymbol()
+        assertEquals("，", comp.confirmation()?.text)
+        assertTrue(comp.goBack())
+        assertFalse(comp.goBack())
+
+        // Mode cycle: PINYIN -> ABC -> NUMBER
+        comp.cycleMode()
+        assertEquals(org.remotehub.android.core.NineKeyMode.ABC, comp.mode)
+        comp.enterDigit('2')
+        fakeClock += 200L
+        comp.enterDigit('2')
+        assertEquals("b", comp.text)
+        comp.cycleMode()
+        assertEquals(org.remotehub.android.core.NineKeyMode.NUMBER, comp.mode)
+        comp.enterDigit('9')
+        comp.enterDigit('9')
+        assertEquals("99", comp.text)
+
+        // USB OTG 2.4G HID trigger -> Nine-Key KeyCode mapping
+        assertEquals(
+            android.view.KeyEvent.KEYCODE_2,
+            org.remotehub.android.core.RemoteSessionController.hidTriggerToNineKeyKeyCode("hid:7:31"),
+        )
+        assertEquals(
+            android.view.KeyEvent.KEYCODE_POUND,
+            org.remotehub.android.core.RemoteSessionController.hidTriggerToNineKeyKeyCode("hid:7:204"),
+        )
+        assertEquals(
+            android.view.KeyEvent.KEYCODE_STAR,
+            org.remotehub.android.core.RemoteSessionController.hidTriggerToNineKeyKeyCode("hid:7:85"),
+        )
+        assertEquals(
+            android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+            org.remotehub.android.core.RemoteSessionController.hidTriggerToNineKeyKeyCode("hid:12:65"),
+        )
+
+        // Smart EditText splice at cursor selection
+        assertEquals(
+            "你好世界" to 4,
+            RemoteAccessibilityService.spliceTextAtSelection("你好", 2, 2, "世界"),
+        )
+        assertEquals(
+            "你太棒了世界" to 4,
+            RemoteAccessibilityService.spliceTextAtSelection("你好世界", 1, 2, "太棒了"),
+        )
+        assertEquals(
+            "abc你好" to 5,
+            RemoteAccessibilityService.spliceTextAtSelection("abc", -1, -1, "你好"),
+        )
+    }
 }

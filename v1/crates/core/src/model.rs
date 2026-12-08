@@ -37,12 +37,13 @@ pub const MAX_CONFIG_FILE_BYTES: u64 = 30_000_000;
 /// Generic modifiers (sent as the left key) and their explicit right-hand variants, so a trigger
 /// recorded on e.g. right Option reaches input methods that only listen to that side.
 pub const MODIFIERS: [&str; 8] = ["ctrl", "alt", "shift", "cmd", "rctrl", "ralt", "rshift", "rcmd"];
-pub const SPECIAL_KEYS: [&str; 17] = [
+pub const SPECIAL_KEYS: &[&str] = &[
     "enter",
     "esc",
     "tab",
     "space",
     "backspace",
+    "caps_lock",
     "delete",
     "insert",
     "home",
@@ -54,8 +55,30 @@ pub const SPECIAL_KEYS: [&str; 17] = [
     "left",
     "right",
     "print_screen",
+    "scroll_lock",
+    "pause",
     "menu",
+    "num_lock",
+    "num_div",
+    "num_mul",
+    "num_sub",
+    "num_add",
+    "num_enter",
+    "num_dec",
+    "num_0",
+    "num_1",
+    "num_2",
+    "num_3",
+    "num_4",
+    "num_5",
+    "num_6",
+    "num_7",
+    "num_8",
+    "num_9",
 ];
+
+/// Maximum number of unique keys allowed in a single chord (covers full 104/108-key selection).
+pub const MAX_CHORD_KEYS: usize = 128;
 
 pub const KEY_ROLES: [&str; 19] = [
     "up", "down", "left", "right", "ok", "back", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
@@ -202,28 +225,19 @@ pub fn is_valid_key_token(token: &str) -> bool {
 
 pub fn validate_keys(
     keys: &[String],
-    allow_modifier_only: bool,
+    _allow_modifier_only: bool,
     platform: Option<&str>,
 ) -> Result<(), ModelError> {
-    if keys.is_empty() || keys.len() > 5 {
+    if keys.is_empty() || keys.len() > MAX_CHORD_KEYS {
         return Err(ModelError::Validation("请选择一个按键或组合键".to_string()));
     }
     let mut unique = BTreeSet::new();
-    let mut main_count = 0usize;
     for k in keys {
         if !unique.insert(k.as_str()) || !is_valid_key_token(k) {
             return Err(ModelError::Validation(
                 "组合键包含重复或不支持的按键".to_string(),
             ));
         }
-        if !MODIFIERS.contains(&k.as_str()) {
-            main_count += 1;
-        }
-    }
-    if main_count != 1 && !(allow_modifier_only && main_count == 0) {
-        return Err(ModelError::Validation(
-            "组合键需要一个主键；语音触发允许单独修饰键".to_string(),
-        ));
     }
     if (platform == Some("macos") || platform == Some("darwin"))
         && keys

@@ -13,11 +13,12 @@ members = [
     "crates/hal-windows",
     "crates/win-driver-service",
     "crates/hal-linux",
+    "crates/phone-remote",
 ]
 exclude = ["apps/desktop/src-tauri"]
 
 [workspace.package]
-version = "1.0.0-alpha.59"
+version = "1.0.0-alpha.60"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"

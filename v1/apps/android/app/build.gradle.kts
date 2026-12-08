@@ -13,11 +13,15 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 100
-        versionName = "1.0.0-alpha.1"
+        versionName = "1.0.0-alpha.60"
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += listOf("arm64-v8a")
         }
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 
     buildTypes {
@@ -41,6 +45,14 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    packaging {
+        jniLibs {
+            // Extract libremotehub_ffi.so and optional root daemon libremotehub_rootd.so
+            // into nativeLibraryDir with executable SELinux context at install time.
+            useLegacyPackaging = true
+        }
     }
 }
 

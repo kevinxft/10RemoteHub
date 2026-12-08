@@ -6,11 +6,15 @@
 //! iOS `CoreBluetooth` feeds BLE `FIBER0D` / `ATV Voice` notifications here and receives
 //! 16 kHz PCM16LE audio for `SFSpeechRecognizer` / Shortcuts (`AppIntents`).
 
+pub mod android_jni;
+
+use remotehub_core::asr;
 use remotehub_core::hid_reports::HidReports;
 use remotehub_core::model::RemoteLibrary;
 use remotehub_core::nine_key::{Composition, InputMode, PinyinDictionary};
 use remotehub_core::protocols::{
-    AtvVoiceSession, Fiber0dSession, GenericBleSession, ReportEvents, Usb0416VoiceSession,
+    AtvVoiceSession, Fiber0dSession, GenericBleSession, HidMsbcSession, ReportEvents,
+    Usb0416VoiceSession,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -67,6 +71,7 @@ struct MobileSessionInner {
     usb_voice: Usb0416VoiceSession,
     usb_key_parsers: HashMap<u8, HidReports>,
     fiber0d: Option<Fiber0dSession>,
+    msbc: Option<HidMsbcSession>,
     atv: AtvVoiceSession,
     generic_ble: Option<GenericBleSession>,
     pinyin_dict: Option<PinyinDictionary>,
@@ -85,6 +90,7 @@ impl MobileCoreSession {
                 usb_voice: Usb0416VoiceSession::new(),
                 usb_key_parsers: HashMap::new(),
                 fiber0d: None,
+                msbc: None,
                 atv: AtvVoiceSession::new(true),
                 generic_ble: None,
                 pinyin_dict: None,
@@ -171,6 +177,29 @@ impl MobileCoreSession {
             Some(s) => s.feed(report, data).into(),
             None => FfiFrameOutput::default(),
         }
+    }
+
+    /// Attach a BLE HID mSBC voice remote (e.g. `2717:32B8`) after reading its report map.
+    pub fn init_ble_msbc(&self, report_map: &[u8], use_remote_mic: bool) -> Result<(), FfiError> {
+        let session = HidMsbcSession::new(report_map, use_remote_mic)
+            .map_err(|e| FfiError::Core(e.to_string()))?;
+        let mut guard = self.inner.lock().unwrap();
+        guard.msbc = Some(session);
+        Ok(())
+    }
+
+    /// Feed one BLE HID mSBC notification (`report` ID + payload bytes).
+    pub fn feed_ble_msbc(&self, report: u8, data: &[u8], now_ms: u64) -> FfiFrameOutput {
+        let mut guard = self.inner.lock().unwrap();
+        match guard.msbc.as_mut() {
+            Some(s) => s.feed(report, data, now_ms).into(),
+            None => FfiFrameOutput::default(),
+        }
+    }
+
+    /// Wrap decoded 16 kHz mono PCM16LE bytes into a standard WAV file for ASR upload.
+    pub fn encode_wav_pcm16k(&self, pcm_le16: &[u8]) -> Vec<u8> {
+        asr::encode_wav_pcm16k(pcm_le16)
     }
 
     /// Feed BLE `ATV Voice` (`AB5E0001`) control notification (`AB5E0004`).

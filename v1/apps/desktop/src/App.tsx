@@ -57,6 +57,7 @@ import {
   saveLibrary,
   setAutostart,
   setOnboardingCompleted,
+  setUiLocale,
   setUpdateSettings,
   setVoiceHudEnabled,
   subscribeRuntimeEvents,
@@ -65,6 +66,10 @@ import {
   testAction,
   triggerExclusiveTakeover,
   getUsbReceiverState,
+  getPhoneRemoteStatus,
+  setPhoneRemoteEnabled,
+  regeneratePhoneRemoteToken,
+  subscribePhoneRemoteStatus,
 } from "./api";
 import appIconSvg from "./assets/app-icon.svg";
 import { AddRemoteModal, type LearnedKeyEvent } from "./components/AddRemoteModal";
@@ -77,6 +82,7 @@ import { Inspector } from "./components/Inspector";
 import { aiRequest, diagnosticText, remoteKindOf } from "./enrollment";
 import { MouseMoveEditor } from "./components/MouseMoveEditor";
 import { NineKeyEditor } from "./components/NineKeyEditor";
+import { PhoneRemoteView } from "./components/PhoneRemoteView";
 import { type MouseMoveBindings, initialMouseMoveBindings } from "./mouseMove";
 import { type NineKeyBindings, initialBindings, shareBindings } from "./nineKey";
 import {
@@ -114,6 +120,15 @@ import {
   VOICE_ALIGNMENT_COPY,
   VOICE_SOURCE_OPTIONS,
 } from "./copy";
+import {
+  displayTransport,
+  initLocaleFromSettings,
+  type LanguagePref,
+  setLanguagePref,
+  tr as tStatic,
+  useI18n,
+} from "./i18n";
+import { localizeBackendMessage, localizeDeviceName, localizeHealthHint } from "./i18n/backend";
 import { releaseDelayMs } from "./learnPacing";
 import {
   actionText,
@@ -138,6 +153,7 @@ import type {
   GestureSlot,
   HudSnapshot,
   PermissionsSnapshot,
+  PhoneRemoteOverview,
   RemoteData,
   RemoteLibraryData,
   SourceStatus,
@@ -168,15 +184,15 @@ function channelView(
   if (health.state === "degraded") {
     return {
       tone: "warn",
-      text: kind === "keys" ? "按键降级模式" : "语音暂不可用",
-      detail: health.hint,
+      text: kind === "keys" ? tStatic("按键降级模式", "Keys (Degraded)") : tStatic("语音暂不可用", "Voice Unavailable"),
+      detail: localizeHealthHint(health.code, health.hint),
     };
   }
   if (health.state === "unavailable") {
     return {
       tone: kind === "keys" ? "neutral" : "warn",
       text: kind === "keys" ? STATUS_COPY.keysWaiting : STATUS_COPY.voiceUnavailable,
-      detail: health.hint,
+      detail: localizeHealthHint(health.code, health.hint),
     };
   }
   return {
@@ -186,15 +202,18 @@ function channelView(
   };
 }
 
-const OVERLAY_POSITIONS: [string, string][] = [
-  ["input", "输入框旁"],
-  ["top_left", "左上"],
-  ["top_right", "右上"],
-  ["bottom_left", "左下"],
-  ["bottom_right", "右下"],
-];
+function getOverlayPositions(): [string, string][] {
+  return [
+    ["input", tStatic("输入框旁", "Near Caret")],
+    ["top_left", tStatic("左上", "Top Left")],
+    ["top_right", tStatic("右上", "Top Right")],
+    ["bottom_left", tStatic("左下", "Bottom Left")],
+    ["bottom_right", tStatic("右下", "Bottom Right")],
+  ];
+}
 
 export default function App() {
+  const { pref: languagePref, locale, tr, tf } = useI18n();
   const [tab, setTab] = useState<NavTabId>("mapping");
   const [status, setStatus] = useState<SourceStatus | null>(null);
   const [redetecting, setRedetecting] = useState(false);
@@ -249,10 +268,10 @@ export default function App() {
       return;
     }
     setConfirmDialog({
-      title: "未保存的文本",
-      description: "当前文本尚未保存。离开前要保存吗？",
-      confirmLabel: "保存",
-      secondaryLabel: "不保存",
+      title: tr("未保存的文本", "Unsaved Text"),
+      description: tr("当前文本尚未保存。离开前要保存吗？", "Your text hasn't been saved yet. Save before leaving?"),
+      confirmLabel: tr("保存", "Save"),
+      secondaryLabel: tr("不保存", "Don't Save"),
       onConfirm: () => {
         setConfirmDialog(null);
         pendingTextRef.current = null;
@@ -311,6 +330,7 @@ export default function App() {
   const [updateCheck, setUpdateCheck] = useState<UpdateCheckResult | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [navRequest, setNavRequest] = useState<{ target: string; seq: number } | null>(null);
+  const [phoneOverview, setPhoneOverview] = useState<PhoneRemoteOverview | null>(null);
   // Nine-key key registration (v0.3.1 NineKeyBindingEditor): photo clicks pick keys while open.
   const [nineKeyEdit, setNineKeyEdit] = useState<{ gesture: GestureSlot; initial: NineKeyBindings } | null>(
     null
@@ -336,7 +356,7 @@ export default function App() {
   const autoCheckedRef = useRef(false);
 
   const [feedback, setFeedback] = useState<{ text: string; isError: boolean }>({
-    text: STATUS_COPY.mappingIdleHint,
+    text: "",
     isError: false,
   });
   const [undoSnapshot, setUndoSnapshot] = useState<RemoteLibraryData | null>(null);
@@ -406,7 +426,7 @@ export default function App() {
     }
 
     if (snapRes.status === "rejected") {
-      const errMsg = String(snapRes.reason);
+      const errMsg = localizeBackendMessage(String(snapRes.reason));
       libraryEpochRef.current += 1;
       libraryRevisionRef.current = null;
       ackedLibrarySnapshotRef.current = null;
@@ -423,9 +443,12 @@ export default function App() {
     ackedLibrarySnapshotRef.current = { library: lib, revision };
     setConfigLoadError(null);
     setLibrary(lib);
+    const resolvedLocale = initLocaleFromSettings(lib.settings);
+    void setUiLocale(resolvedLocale);
 
+    void getPhoneRemoteStatus().then(setPhoneOverview, () => undefined);
     if (lib.remotes.length === 0) {
-      setTab("remotes");
+      setTab((cur) => (cur === "phone" ? "phone" : "remotes"));
     }
     const activeRemote = lib.remotes.find((r) => r.id === lib.active) ?? lib.remotes[0];
     probeSelectedAudioRoute(activeRemote?.voice.output_device);
@@ -449,6 +472,12 @@ export default function App() {
     let unlistenUpdate: (() => void) | undefined;
     let unlistenConfirm: (() => void) | undefined;
     let unlistenNavigate: (() => void) | undefined;
+    let unlistenPhone: (() => void) | undefined;
+    void subscribePhoneRemoteStatus(() => {
+      void getPhoneRemoteStatus().then(setPhoneOverview, () => undefined);
+    }).then((fn) => {
+      unlistenPhone = fn;
+    });
     void subscribeNavigate((target) => {
       setNavRequest((prev) => ({ target, seq: (prev?.seq ?? 0) + 1 }));
     }).then((fn) => {
@@ -456,7 +485,7 @@ export default function App() {
     });
     void subscribeRuntimeEvents((note) => {
       if (note.type === "toast") {
-        tell(note.message, note.is_error);
+        tell(localizeBackendMessage(note.message), note.is_error);
       } else if (note.type === "hud_changed") {
         setHud(note as unknown as HudSnapshot);
       } else if (note.type === "status_changed") {
@@ -510,9 +539,17 @@ export default function App() {
         if (note.down) {
           pressedSeqRef.current += 1;
           setLastPressedKey({ name: note.button_name, seq: pressedSeqRef.current });
-          const layerSuffix = note.layer_name ? `（${note.layer_name} 层）` : "";
-          const stateSuffix = note.configured ? "" : "，未配置动作";
-          tell(`已收到「${note.button_name}」按键${layerSuffix}${stateSuffix}`);
+          const layerSuffix = note.layer_name
+            ? tf("（{layer} 层）", " ({layer} layer)", { layer: note.layer_name })
+            : "";
+          const stateSuffix = note.configured ? "" : tr("，未配置动作", " (unassigned)");
+          tell(
+            tf("已收到「{btn}」按键{layer}{state}", 'Pressed "{btn}"{layer}{state}', {
+              btn: note.button_name,
+              layer: layerSuffix,
+              state: stateSuffix,
+            })
+          );
         }
       } else if (note.type === "library_changed") {
         void loadLibrarySnapshot()
@@ -522,6 +559,8 @@ export default function App() {
             ackedLibrarySnapshotRef.current = { library: lib, revision };
             setConfigLoadError(null);
             setLibrary(lib);
+            const resolvedLocale = initLocaleFromSettings(lib.settings);
+            void setUiLocale(resolvedLocale);
           })
           .catch(() => {
             // Keep existing state if background reload failed.
@@ -551,6 +590,7 @@ export default function App() {
       if (unlistenUpdate) unlistenUpdate();
       if (unlistenConfirm) unlistenConfirm();
       if (unlistenNavigate) unlistenNavigate();
+      if (unlistenPhone) unlistenPhone();
     };
   }, [refresh, tell]);
 
@@ -635,14 +675,19 @@ export default function App() {
     }
   }, [library, permissions, status, configLoadError, isMac, isWin]);
 
-  // Keyboard shortcuts ⌘1-4 / Ctrl+1-4 (0.3.2 window.py parity)
+  const visibleNavTabs = useMemo(
+    () => NAV_TABS.filter((t) => t.id !== "phone" || Boolean(phoneOverview?.enabled) || tab === "phone"),
+    [phoneOverview?.enabled, tab, locale]
+  );
+
+  // Keyboard shortcuts ⌘1-5 / Ctrl+1-5 (0.3.2 window.py parity)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = isMac ? e.metaKey : e.ctrlKey;
       if (!mod || e.shiftKey || e.altKey) return;
-      const idx = ["1", "2", "3", "4"].indexOf(e.key);
+      const idx = ["1", "2", "3", "4", "5"].indexOf(e.key);
       if (idx >= 0) {
-        const target = NAV_TABS[idx];
+        const target = visibleNavTabs[idx];
         if (target) {
           e.preventDefault();
           if (library && library.remotes.length === 0 && (target.id === "mapping" || target.id === "voice")) {
@@ -655,7 +700,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isMac, library]);
+  }, [isMac, library, visibleNavTabs]);
 
   const commonMap = useMemo(
     () => new Map(commonActions.map((c) => [c.target, c.name])),
@@ -743,16 +788,45 @@ export default function App() {
           libraryRevisionRef.current = baseRevision;
         }
       }
-      tell(`保存失败：${String(err)}`, true);
+      tell(
+        tf("保存失败：{err}", "Save failed: {err}", {
+          err: localizeBackendMessage(String(err)),
+        }),
+        true
+      );
       return false;
     }
+  };
+
+  const handleLanguageChange = async (nextPref: LanguagePref) => {
+    const resolved = setLanguagePref(nextPref);
+    void setUiLocale(resolved);
+    const msg =
+      resolved === "en"
+        ? nextPref === "auto"
+          ? "Language set to Follow System (English)"
+          : "Language switched to English"
+        : nextPref === "auto"
+          ? "界面语言已设为跟随系统（简体中文）"
+          : "界面语言已切换为简体中文";
+    if (!library || configLoadError) {
+      tell(msg);
+      return;
+    }
+    await persistLibrary(
+      {
+        ...library,
+        settings: { ...(library.settings ?? {}), language: nextPref },
+      },
+      msg
+    );
   };
 
   const handleUndo = async () => {
     if (!undoSnapshot) return;
     const snap = undoSnapshot;
     setUndoSnapshot(null);
-    await persistLibrary(snap, "已撤销上一步更改", false);
+    await persistLibrary(snap, tr("已撤销上一步更改", "Undid last change"), false);
   };
 
   const updateActiveProfile = async (
@@ -781,7 +855,13 @@ export default function App() {
       ),
     };
     const note =
-      pruned > 0 ? `；鼠标键不支持双击和长按，已移除应用层里 ${pruned} 个不会触发的双击/长按` : "";
+      pruned > 0
+        ? tf(
+            "；鼠标键不支持双击和长按，已移除应用层里 {n} 个不会触发的双击/长按",
+            "; mouse keys do not support Double/Long Press, so {n} unreachable app-layer override(s) were removed",
+            { n: pruned }
+          )
+        : "";
     await persistLibrary(next, message && `${message}${note}`, recordUndo);
   };
 
@@ -802,7 +882,11 @@ export default function App() {
             return { ...l, overrides: { ...l.overrides, [selectedBtn.id]: nextBtn } };
           }),
         }),
-        `「${editingLayer.name}」层「${selectedBtn.name}」→ ${summary}，已保存`,
+        tf(
+          "「{layer}」层「{btn}」→ {act}，已保存",
+          'Saved "{btn}" → {act} in layer "{layer}"',
+          { layer: editingLayer.name, btn: selectedBtn.name, act: summary }
+        ),
         true
       );
       return;
@@ -825,7 +909,10 @@ export default function App() {
               }
         ),
       }),
-      `「${selectedBtn.name}」→ ${summary}，已保存`,
+      tf("「{btn}」→ {act}，已保存", 'Saved "{btn}" → {act}', {
+        btn: selectedBtn.name,
+        act: summary,
+      }),
       true
     );
   };
@@ -889,7 +976,15 @@ export default function App() {
         };
       }),
     };
-    await persistLibrary(next, `「${selectedBtn.name}」→ 九键输入，键位已保存（全方案共用）`, true);
+    await persistLibrary(
+      next,
+      tf(
+        "「{btn}」→ 九键输入，键位已保存（全方案共用）",
+        'Saved T9 Keypad bindings on "{btn}" (shared across all profiles)',
+        { btn: selectedBtn.name }
+      ),
+      true
+    );
   };
 
   /** Save Mouse Move Mode bindings directly onto the chosen button & gesture. */
@@ -904,7 +999,12 @@ export default function App() {
     const action: ActionData = { kind: "mouse_move", spec: { bindings } };
     const field =
       gesture === "single" ? "action" : gesture === "double" ? "double_action" : "long_action";
-    const gestureText = gesture === "single" ? "单击" : gesture === "double" ? "双击" : "长按";
+    const gestureText =
+      gesture === "single"
+        ? tr("单击", "Single")
+        : gesture === "double"
+          ? tr("双击", "Double")
+          : tr("长按", "Long Press");
     await updateActiveProfile(
       (p) => {
         if (editingLayer) {
@@ -928,7 +1028,11 @@ export default function App() {
           buttons: p.buttons.map((b) => (b.id === openerId ? { ...b, [field]: action } : b)),
         };
       },
-      `「${opener.name}」${gestureText} → 鼠标移动模式，控制键已保存`
+      tf(
+        "「{btn}」{gesture} → 鼠标移动模式，控制键已保存",
+        'Saved Mouse Move Mode keys on "{btn}" ({gesture})',
+        { btn: opener.name, gesture: gestureText }
+      )
     );
   };
 
@@ -951,7 +1055,11 @@ export default function App() {
             return { ...l, overrides: nextOverrides };
           }),
         }),
-        `已恢复「${selectedBtn.name}」继承全局默认`,
+        tf(
+          "已恢复「{btn}」继承全局默认",
+          'Restored "{btn}" to inherit Global Default',
+          { btn: selectedBtn.name }
+        ),
         true
       );
       return;
@@ -977,7 +1085,7 @@ export default function App() {
         r.id === activeRemote.id ? { ...r, voice: mergedVoice } : r
       ),
     };
-    await persistLibrary(next, "语音设置已保存");
+    await persistLibrary(next, tr("语音设置已保存", "Voice settings saved"));
   };
 
   const handleReplacePhoto = (file: File) => {
@@ -986,7 +1094,10 @@ export default function App() {
       const result = typeof reader.result === "string" ? reader.result : "";
       const base64 = result.includes(",") ? result.split(",")[1] : result;
       if (base64) {
-        void updateActiveProfile((p) => ({ ...p, image: base64 }), "已更新遥控器照片");
+        void updateActiveProfile(
+          (p) => ({ ...p, image: base64 }),
+          tr("已更新遥控器照片", "Remote photo updated")
+        );
       }
     };
     reader.readAsDataURL(file);
@@ -994,14 +1105,17 @@ export default function App() {
 
   const handleCreateProfile = () => {
     if (!library || !activeRemote || !activeProfile) return;
-    const suggested = `方案 ${activeRemote.profiles.length + 1}`;
+    const suggested = tf("方案 {n}", "Profile {n}", { n: activeRemote.profiles.length + 1 });
     setPromptDialog({
-      title: "新建配置方案",
-      description: "新方案沿用当前遥控器照片与按键位置。",
+      title: tr("新建配置方案", "New Profile"),
+      description: tr(
+        "新方案沿用当前遥控器照片与按键位置。",
+        "The new profile keeps the current remote photo and button layout."
+      ),
       initialValue: suggested,
-      placeholder: "输入方案名称",
-      confirmLabel: "新建方案",
-      checkboxLabel: "复制当前方案的按键映射与应用层",
+      placeholder: tr("输入方案名称", "Enter profile name"),
+      confirmLabel: tr("新建方案", "Create Profile"),
+      checkboxLabel: tr("复制当前方案的按键映射与应用层", "Copy current key mappings and app layers"),
       checkboxDefault: false,
       onConfirm: (name, copyCurrent) => {
         setPromptDialog(null);
@@ -1036,7 +1150,10 @@ export default function App() {
                 }
           ),
         };
-        void persistLibrary(next, `已新建配置方案「${name}」`);
+        void persistLibrary(
+          next,
+          tf("已新建配置方案「{name}」", 'Created profile "{name}"', { name })
+        );
       },
     });
   };
@@ -1044,14 +1161,14 @@ export default function App() {
   const handleRenameProfile = () => {
     if (!activeProfile) return;
     setPromptDialog({
-      title: "重命名配置方案",
+      title: tr("重命名配置方案", "Rename Profile"),
       initialValue: activeProfile.name,
-      placeholder: "输入新的方案名称",
-      confirmLabel: "保存名称",
+      placeholder: tr("输入新的方案名称", "Enter new profile name"),
+      confirmLabel: tr("保存名称", "Save Name"),
       onConfirm: (name) => {
         setPromptDialog(null);
         if (name !== activeProfile.name) {
-          void updateActiveProfile((p) => ({ ...p, name }), "已重命名配置方案");
+          void updateActiveProfile((p) => ({ ...p, name }), tr("已重命名配置方案", "Profile renamed"));
         }
       },
     });
@@ -1060,9 +1177,13 @@ export default function App() {
   const handleDeleteProfile = () => {
     if (!library || !activeRemote || !activeProfile || activeRemote.profiles.length <= 1) return;
     setConfirmDialog({
-      title: "删除配置方案",
-      description: `确定删除配置方案「${activeProfile.name}」吗？此操作无法撤销。`,
-      confirmLabel: "删除方案",
+      title: tr("删除配置方案", "Delete Profile"),
+      description: tf(
+        "确定删除配置方案「{name}」吗？此操作无法撤销。",
+        'Delete profile "{name}"? This cannot be undone.',
+        { name: activeProfile.name }
+      ),
+      confirmLabel: tr("删除方案", "Delete Profile"),
       danger: true,
       onConfirm: () => {
         setConfirmDialog(null);
@@ -1075,7 +1196,10 @@ export default function App() {
               : { ...r, active_profile_id: remaining[0].id, profiles: remaining }
           ),
         };
-        void persistLibrary(next, `已删除配置方案「${activeProfile.name}」`);
+        void persistLibrary(
+          next,
+          tf("已删除配置方案「{name}」", 'Deleted profile "{name}"', { name: activeProfile.name })
+        );
       },
     });
   };
@@ -1098,18 +1222,33 @@ export default function App() {
       a.href = url;
       const dateTag = formatBackupDate();
       const safeName = isAll
-        ? `10RemoteHub-全部配置备份-${dateTag}`
-        : `${remote!.name.replace(/[\\/:*?"<>|]/g, "-")}-完整备份-${dateTag}`;
+        ? tr(`10RemoteHub-全部配置备份-${dateTag}`, `10RemoteHub-full-backup-${dateTag}`)
+        : tr(
+            `${remote!.name.replace(/[\\/:*?"<>|]/g, "-")}-完整备份-${dateTag}`,
+            `${remote!.name.replace(/[\\/:*?"<>|]/g, "-")}-backup-${dateTag}`
+          );
       a.download = `${safeName}.json`;
       a.click();
       URL.revokeObjectURL(url);
       tell(
         isAll
-          ? "已导出全部遥控器完整备份（含照片、配置与按键初始报文）"
-          : `已导出「${remote!.name}」完整备份（含照片、配置与按键初始报文）`
+          ? tr(
+              "已导出全部遥控器完整备份（含照片、配置与按键初始报文）",
+              "Exported full backup of all remotes (photos, mappings, and raw packets)"
+            )
+          : tf(
+              "已导出「{name}」完整备份（含照片、配置与按键初始报文）",
+              'Exported full backup of "{name}" (photo, mappings, and raw packets)',
+              { name: remote!.name }
+            )
       );
     } catch (err) {
-      tell(`导出失败：${String(err)}`, true);
+      tell(
+        tf("导出失败：{err}", "Export failed: {err}", {
+          err: localizeBackendMessage(String(err)),
+        }),
+        true
+      );
     }
   };
 
@@ -1121,12 +1260,22 @@ export default function App() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${activeProfile.name.replace(/[\\/:*?"<>|]/g, "-")}-按键配置.json`;
+      a.download = tr(
+        `${activeProfile.name.replace(/[\\/:*?"<>|]/g, "-")}-按键配置.json`,
+        `${activeProfile.name.replace(/[\\/:*?"<>|]/g, "-")}-profile.json`
+      );
       a.click();
       URL.revokeObjectURL(url);
-      tell(`已导出配置方案「${activeProfile.name}」`);
+      tell(
+        tf("已导出配置方案「{name}」", 'Exported profile "{name}"', { name: activeProfile.name })
+      );
     } catch (err) {
-      tell(`导出失败：${String(err)}`, true);
+      tell(
+        tf("导出失败：{err}", "Export failed: {err}", {
+          err: localizeBackendMessage(String(err)),
+        }),
+        true
+      );
     }
   };
 
@@ -1138,20 +1287,40 @@ export default function App() {
         libraryRevisionRef.current = nextRev;
         ackedLibrarySnapshotRef.current = { library: updated, revision: nextRev };
         setLibrary(updated);
+        const resolvedLocale = initLocaleFromSettings(updated.settings);
+        void setUiLocale(resolvedLocale);
         if (updated.remotes.length > 0 && tab === "remotes") {
           setTab("mapping");
         }
         const parts: string[] = [];
-        if (summary.imported_remotes > 0) parts.push(`${summary.imported_remotes} 只遥控器`);
-        if (summary.imported_profiles > 0) parts.push(`${summary.imported_profiles} 套方案`);
-        if (summary.photos_present > 0) parts.push(`${summary.photos_present} 张照片`);
+        if (summary.imported_remotes > 0)
+          parts.push(tf("{n} 只遥控器", "{n} remote(s)", { n: summary.imported_remotes }));
+        if (summary.imported_profiles > 0)
+          parts.push(tf("{n} 套方案", "{n} profile(s)", { n: summary.imported_profiles }));
+        if (summary.photos_present > 0)
+          parts.push(tf("{n} 张照片", "{n} photo(s)", { n: summary.photos_present }));
         if (summary.raw_packets_present > 0)
-          parts.push(`${summary.raw_packets_present} 条按键初始报文`);
-        const detail = parts.length > 0 ? `（含 ${parts.join("、")}）` : "";
+          parts.push(tf("{n} 条按键初始报文", "{n} raw key packet(s)", { n: summary.raw_packets_present }));
+        const detail =
+          parts.length > 0
+            ? tr(`（含 ${parts.join("、")}）`, ` (${parts.join(", ")})`)
+            : "";
         const warn = importWarningText(importWarnings(updated, platform));
-        tell(`已导入配置备份${detail}${warn ? `。${warn}` : ""}`);
+        tell(
+          tr(
+            `已导入配置备份${detail}${warn ? `。${warn}` : ""}`,
+            `Imported backup${detail}${warn ? `. ${warn}` : ""}`
+          )
+        );
       })
-      .catch((err) => tell(`导入失败：${String(err)}`, true));
+      .catch((err) =>
+        tell(
+          tf("导入失败：{err}", "Import failed: {err}", {
+            err: localizeBackendMessage(String(err)),
+          }),
+          true
+        )
+      );
   };
 
   const handleImportProfile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1176,11 +1345,13 @@ export default function App() {
         return;
       }
       setConfirmDialog({
-        title: "导入配置备份",
-        description:
+        title: tr("导入配置备份", "Import Backup"),
+        description: tr(
           "支持完整备份、旧版配置文件或单方案文件（自动恢复照片、按键动作与初始报文）。选择覆盖当前配置，还是作为新增保留？",
-        confirmLabel: "覆盖当前",
-        secondaryLabel: "保留为新增",
+          "Supports full backups, legacy configs, and single profiles (photos, mappings, and raw packets included). Replace existing config or add alongside it?"
+        ),
+        confirmLabel: tr("覆盖当前", "Replace Current"),
+        secondaryLabel: tr("保留为新增", "Add as New"),
         onConfirm: () => {
           setConfirmDialog(null);
           executeBackupImport(text, true);
@@ -1191,7 +1362,12 @@ export default function App() {
         },
       });
     } catch (err) {
-      tell(`导入失败：${String(err)}`, true);
+      tell(
+        tf("导入失败：{err}", "Import failed: {err}", {
+          err: localizeBackendMessage(String(err)),
+        }),
+        true
+      );
     }
   };
 
@@ -1203,7 +1379,7 @@ export default function App() {
         ...p,
         app_layers: [...p.app_layers, { id, app_id: appId, name, enabled: true, overrides: {} }],
       }),
-      `已创建「${name}」应用覆盖层`
+      tf("已创建「{name}」应用覆盖层", 'Created app layer "{name}"', { name })
     );
     setEditingLayerId(id);
   };
@@ -1213,16 +1389,20 @@ export default function App() {
     const removedId = editingLayer.id;
     const removedName = editingLayer.name;
     setConfirmDialog({
-      title: "删除应用层",
-      description: `确定删除「${removedName}」应用覆盖层吗？此操作无法撤销。`,
-      confirmLabel: "删除应用层",
+      title: tr("删除应用层", "Delete App Layer"),
+      description: tf(
+        "确定删除「{name}」应用覆盖层吗？此操作无法撤销。",
+        'Delete app layer "{name}"? This cannot be undone.',
+        { name: removedName }
+      ),
+      confirmLabel: tr("删除应用层", "Delete Layer"),
       danger: true,
       onConfirm: () => {
         setConfirmDialog(null);
         setEditingLayerId("");
         void updateActiveProfile(
           (p) => ({ ...p, app_layers: p.app_layers.filter((l) => l.id !== removedId) }),
-          `已删除「${removedName}」应用层`
+          tf("已删除「{name}」应用层", 'Deleted app layer "{name}"', { name: removedName })
         );
       },
     });
@@ -1235,7 +1415,12 @@ export default function App() {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
     }
-    tell("已复制脱敏诊断信息到剪贴板，可直接发给 AI 分析");
+    tell(
+      tr(
+        "已复制脱敏诊断信息到剪贴板，可直接发给 AI 分析",
+        "Sanitized diagnostics copied to clipboard — ready to paste into an AI assistant"
+      )
+    );
   };
 
   // Nine-key / voice overlay preferences (v0.3.1 input_overlay_preferences, same settings key).
@@ -1252,7 +1437,7 @@ export default function App() {
         ...library,
         settings: { ...(library.settings ?? {}), input_overlays: { ...prev, [key]: value } },
       },
-      "已保存浮层设置"
+      tr("已保存浮层设置", "Overlay preferences saved")
     );
   };
 
@@ -1263,21 +1448,33 @@ export default function App() {
   const [vmicChecking, setVmicChecking] = useState(false);
   const handleCheckVirtualMic = async () => {
     setVmicChecking(true);
-    tell("正在检查虚拟声卡：往 CABLE Input 播一段测试音，看 CABLE Output 能否收到…");
+    tell(
+      tr(
+        "正在检查虚拟声卡：往 CABLE Input 播一段测试音，看 CABLE Output 能否收到…",
+        "Checking virtual audio cable: playing a test tone to CABLE Input to verify CABLE Output receives it…"
+      )
+    );
     try {
       const r = await checkVirtualMic();
       if (r.detected) {
         tell(
-          `虚拟声卡正常：测试音从 CABLE Input 到 CABLE Output 约 ${r.latency_ms ?? 0} ms。若输入法仍收不到声音，请把输入法的麦克风设为「CABLE Output」。`,
+          tf(
+            "虚拟声卡正常：测试音从 CABLE Input 到 CABLE Output 约 {ms} ms。若输入法仍收不到声音，请把输入法的麦克风设为「CABLE Output」。",
+            'Virtual audio cable is working ({ms} ms loopback). If dictation still hears nothing, select "CABLE Output" as its microphone.',
+            { ms: r.latency_ms ?? 0 }
+          )
         );
       } else {
         tell(
-          "虚拟声卡不通：往 CABLE Input 播放的测试音没在 CABLE Output 收到。请在 Windows 声音设置里确认两个设备都已启用，必要时重新安装 VB-CABLE 并重启电脑。",
-          true,
+          tr(
+            "虚拟声卡不通：往 CABLE Input 播放的测试音没在 CABLE Output 收到。请在 Windows 声音设置里确认两个设备都已启用，必要时重新安装 VB-CABLE 并重启电脑。",
+            "Virtual cable loopback failed: test tone sent to CABLE Input was not received on CABLE Output. Make sure both devices are enabled in Windows Sound Settings, or reinstall VB-CABLE and reboot."
+          ),
+          true
         );
       }
     } catch (err) {
-      tell(String(err), true);
+      tell(localizeBackendMessage(String(err)), true);
     } finally {
       setVmicChecking(false);
     }
@@ -1290,19 +1487,25 @@ export default function App() {
     e.target.value = "";
     if (!file) return;
     if (file.size > 24 * 1024 * 1024) {
-      tell("录音文件太大，请用 60 秒以内的 WAV", true);
+      tell(tr("录音文件太大，请用 60 秒以内的 WAV", "WAV file is too large — please use a recording under 60 seconds."), true);
       return;
     }
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const seconds = await startWavTest(bytes);
       setWavTesting(true);
-      tell(`正在播放 ${seconds.toFixed(1)} 秒录音到虚拟麦克风，请看识别软件是否出字`);
+      tell(
+        tf(
+          "正在播放 {sec} 秒录音到虚拟麦克风，请看识别软件是否出字",
+          "Playing {sec}s recording into the virtual microphone — watch if your dictation app outputs text",
+          { sec: seconds.toFixed(1) }
+        )
+      );
       window.clearTimeout(wavTimerRef.current);
       wavTimerRef.current = window.setTimeout(() => setWavTesting(false), seconds * 1000 + 800);
     } catch (err) {
       setWavTesting(false);
-      tell(String(err), true);
+      tell(localizeBackendMessage(String(err)), true);
     }
   };
 
@@ -1329,9 +1532,9 @@ export default function App() {
     });
     try {
       await navigator.clipboard.writeText(text);
-      tell("已复制语音求助，可粘贴给任意 AI 助手");
+      tell(tr("已复制语音求助，可粘贴给任意 AI 助手", "Voice help prompt copied — paste it into any AI assistant"));
     } catch {
-      tell("复制失败，请重试", true);
+      tell(tr("复制失败，请重试", "Copy failed — please try again"), true);
     }
   };
 
@@ -1345,14 +1548,24 @@ export default function App() {
         if (openModalIfFound) {
           setUpdateModalOpen(true);
         }
-        tell(`发现新版本 v${res.release.version}，可一键备份并升级`);
+        tell(
+          tf(
+            "发现新版本 v{ver}，可一键备份并升级",
+            "New version v{ver} available — back up and update in one click",
+            { ver: res.release.version }
+          )
+        );
       } else {
-        tell(`当前已是最新版本（v${res.current_version}）`);
+        tell(
+          tf("当前已是最新版本（v{ver}）", "You're up to date (v{ver})", {
+            ver: res.current_version,
+          })
+        );
       }
     } catch (err) {
-      const msg = String(err);
+      const msg = localizeBackendMessage(String(err));
       setUpdateError(msg);
-      tell(`检查更新失败：${msg}`, true);
+      tell(tf("检查更新失败：{err}", "Update check failed: {err}", { err: msg }), true);
     } finally {
       setUpdateChecking(false);
     }
@@ -1365,6 +1578,8 @@ export default function App() {
     if (!navRequest) return;
     if (navRequest.target === "settings") {
       setTab("settings");
+    } else if (navRequest.target === "phone") {
+      setTab("phone");
     } else if (navRequest.target === "onboarding") {
       setOnboardingInitialStep(0);
       setOnboardingOpen(true);
@@ -1385,23 +1600,32 @@ export default function App() {
       downloaded_bytes: 0,
       total_bytes: rel.size_bytes ?? null,
       percent: 0,
-      message: "正在准备自动备份与下载…",
+      message: tr("正在准备自动备份与下载…", "Preparing automatic backup and download…"),
     });
     try {
       const result = await downloadUpdate(rel);
       setDownloadedUpdate(result);
       tell(
         result.sha256_verified
-          ? `新版本 v${result.version} 已下载并通过完整性校验`
-          : `新版本 v${result.version} 已下载完成，请确认后安装`
+          ? tf(
+              "新版本 v{ver} 已下载并通过完整性校验",
+              "v{ver} downloaded and SHA-256 verified",
+              { ver: result.version }
+            )
+          : tf(
+              "新版本 v{ver} 已下载完成，请确认后安装",
+              "v{ver} downloaded — confirm to install",
+              { ver: result.version }
+            )
       );
     } catch (err) {
-      const msg = String(err);
-      if (!msg.includes("已取消")) {
+      const raw = String(err);
+      const msg = localizeBackendMessage(raw);
+      if (!raw.includes("已取消") && !raw.toLowerCase().includes("cancel")) {
         setUpdateError(msg);
-        tell(`下载更新失败：${msg}`, true);
+        tell(tf("下载更新失败：{err}", "Update download failed: {err}", { err: msg }), true);
       } else {
-        tell("已取消下载更新");
+        tell(tr("已取消下载更新", "Update download canceled"));
       }
     } finally {
       setUpdateDownloading(false);
@@ -1412,11 +1636,11 @@ export default function App() {
     setUpdateError("");
     try {
       await installDownloadedUpdate();
-      tell("正在启动官方安装向导并退出当前程序…");
+      tell(tr("正在启动官方安装向导并退出当前程序…", "Launching installer and closing app…"));
     } catch (err) {
-      const msg = String(err);
+      const msg = localizeBackendMessage(String(err));
       setUpdateError(msg);
-      tell(`启动安装程序失败：${msg}`, true);
+      tell(tf("启动安装程序失败：{err}", "Failed to launch installer: {err}", { err: msg }), true);
     }
   };
 
@@ -1428,9 +1652,20 @@ export default function App() {
       setUpdateSettingsState(updated);
       setUpdateCheck((prev) => (prev ? { ...prev, skipped: true } : prev));
       setUpdateModalOpen(false);
-      tell(`已忽略 v${ver} 提醒，后续发布更新版本时仍会通知你`);
+      tell(
+        tf(
+          "已忽略 v{ver} 提醒，后续发布更新版本时仍会通知你",
+          "Skipped v{ver} reminder — you'll still be notified for newer releases",
+          { ver }
+        )
+      );
     } catch (err) {
-      tell(`保存更新偏好失败：${String(err)}`, true);
+      tell(
+        tf("保存更新偏好失败：{err}", "Failed to save update preference: {err}", {
+          err: localizeBackendMessage(String(err)),
+        }),
+        true
+      );
     }
   };
 
@@ -1472,13 +1707,18 @@ export default function App() {
 
   const handleInstallVirtualMic = useCallback(async () => {
     setVirtualMicBusy(true);
-    tell("正在安装内置虚拟麦克风（VB-CABLE，来自 www.vb-cable.com 捐赠软件），请确认系统授权弹窗…");
+    tell(
+      tStatic(
+        "正在安装内置虚拟麦克风（VB-CABLE，来自 www.vb-cable.com 捐赠软件），请确认系统授权弹窗…",
+        "Installing bundled virtual microphone (VB-CABLE, donationware from www.vb-cable.com) — please approve the system prompt…"
+      )
+    );
     try {
       const msg = await installVirtualMic();
-      tell(msg);
+      tell(localizeBackendMessage(msg));
       await refresh();
     } catch (err) {
-      tell(String(err), true);
+      tell(localizeBackendMessage(String(err)), true);
     } finally {
       setVirtualMicBusy(false);
     }
@@ -1489,16 +1729,36 @@ export default function App() {
       try {
         await openPermissionSettings(kind);
         if (kind === "vbcable") {
-          tell("已在浏览器打开 VB-CABLE 官网（www.vb-cable.com，捐赠软件）");
+          tell(
+            tStatic(
+              "已在浏览器打开 VB-CABLE 官网（www.vb-cable.com，捐赠软件）",
+              "Opened VB-CABLE website in your browser (www.vb-cable.com, donationware)"
+            )
+          );
         } else if (kind === "reset_accessibility") {
-          tell("已清除旧版辅助功能记录并打开系统设置，请重新勾选 10RemoteHub 开关即可生效");
+          tell(
+            tStatic(
+              "已清除旧版辅助功能记录并打开系统设置，请重新勾选 10RemoteHub 开关即可生效",
+              "Cleared stale Accessibility entry and opened System Settings — re-enable 10RemoteHub to activate"
+            )
+          );
         } else if (kind === "reset_input_monitoring") {
-          tell("已清除旧版输入监控记录并打开系统设置，请重新勾选 10RemoteHub 开关（若系统提示重启请允许）");
+          tell(
+            tStatic(
+              "已清除旧版输入监控记录并打开系统设置，请重新勾选 10RemoteHub 开关（若系统提示重启请允许）",
+              "Cleared stale Input Monitoring entry and opened System Settings — re-enable 10RemoteHub (allow restart if prompted)"
+            )
+          );
         } else if (kind === "reveal_app") {
-          tell("已在访达中定位当前运行的 10RemoteHub，可直接拖入系统设置权限列表");
+          tell(
+            tStatic(
+              "已在访达中定位当前运行的 10RemoteHub，可直接拖入系统设置权限列表",
+              "Revealed 10RemoteHub in Finder — you can drag it directly into System Settings"
+            )
+          );
         }
       } catch (err) {
-        tell(String(err), true);
+        tell(localizeBackendMessage(String(err)), true);
       }
     },
     [tell]
@@ -1578,7 +1838,7 @@ export default function App() {
         vendor: activeUsbConn.vendor,
         product: activeUsbConn.product,
         instanceId: null,
-        label: activeRemote?.name ?? "当前遥控器",
+        label: activeRemote?.name ?? tr("当前遥控器", "Current Remote"),
       };
     }
     return null;
@@ -1612,17 +1872,27 @@ export default function App() {
   const voiceFlowSummary = useMemo(() => {
     if (!activeRemote) return "";
     const v = activeRemote.voice;
-    const start = v.record_mode === "hold" ? "按住遥控器语音键" : "按一次遥控器语音键开始";
+    const start =
+      v.record_mode === "hold"
+        ? tr("按住遥控器语音键", "Hold remote Voice key")
+        : tr("按一次遥控器语音键开始", "Press remote Voice key once to start");
     const chord = keyLabel(v.trigger_keys, platform);
     const trigger =
       v.trigger_mode === "manual"
-        ? "不发送快捷键（手动控制识别软件）"
+        ? tr("不发送快捷键（手动控制识别软件）", "No hotkey sent (control dictation manually)")
         : v.trigger_mode === "hold"
-          ? `电脑按住 ${chord}`
-          : `电脑发送一次 ${chord}`;
-    const end = v.record_mode === "hold" ? "松开后结束" : "再按一次结束";
-    return `操作顺序：${start} → ${trigger}；${end}。单次最长 60 秒，到点自动结束。`;
-  }, [activeRemote, platform]);
+          ? tf("电脑按住 {chord}", "PC holds {chord}", { chord })
+          : tf("电脑发送一次 {chord}", "PC taps {chord}", { chord });
+    const end =
+      v.record_mode === "hold"
+        ? tr("松开后结束", "release to stop")
+        : tr("再按一次结束", "press again to stop");
+    return tf(
+      "操作顺序：{start} → {trigger}；{end}。单次最长 60 秒，到点自动结束。",
+      "Flow: {start} → {trigger}; {end}. Max 60s per session (auto-stops at limit).",
+      { start, trigger, end }
+    );
+  }, [activeRemote, platform, locale, tr, tf]);
 
   return (
     <div className="rh-shell">
@@ -1634,6 +1904,24 @@ export default function App() {
           lastLearnedKey={lastLearnedKey}
           keysDropped={keysDropped}
           editingRemote={editingRemote}
+          phoneEnabled={Boolean(phoneOverview?.enabled)}
+          onSelectPhoneRemote={async () => {
+            try {
+              const next = await setPhoneRemoteEnabled(true);
+              setPhoneOverview(next);
+              setAddRemoteOpen(false);
+              setEditingRemote(null);
+              setTab("phone");
+              tell(
+                tr(
+                  "已开启「微信扫码遥控」，请用手机扫码连接",
+                  "Enabled Phone QR Remote — scan the QR code to connect"
+                )
+              );
+            } catch (err) {
+              tell(localizeBackendMessage(String(err)), true);
+            }
+          }}
           onClose={() => {
             setAddRemoteOpen(false);
             setEditingRemote(null);
@@ -1645,7 +1933,10 @@ export default function App() {
               active: remote.id,
               remotes: [...library.remotes, remote],
             };
-            const ok = await persistLibrary(next, `已添加遥控器「${remote.name}」`);
+            const ok = await persistLibrary(
+              next,
+              tf("已添加遥控器「{name}」", 'Added remote "{name}"', { name: remote.name })
+            );
             if (ok) {
               setAddRemoteOpen(false);
               setTab("mapping");
@@ -1662,7 +1953,11 @@ export default function App() {
             };
             const ok = await persistLibrary(
               next,
-              `已更新遥控器「${updatedRemote.name}」按键与布局`
+              tf(
+                "已更新遥控器「{name}」按键与布局",
+                'Updated keys and layout for "{name}"',
+                { name: updatedRemote.name }
+              )
             );
             if (ok) {
               setEditingRemote(null);
@@ -1728,15 +2023,26 @@ export default function App() {
 
       {takeoverConfirmSecs !== null && (
         <ConfirmModal
-          title={takeoverConfirmSecs > 0 ? "请确认电脑键盘与鼠标是否正常" : "没有及时确认，正在还原"}
+          title={
+            takeoverConfirmSecs > 0
+              ? tr("请确认电脑键盘与鼠标是否正常", "Confirm Your Keyboard & Mouse Still Work")
+              : tr("没有及时确认，正在还原", "Timed Out — Reverting Driver")
+          }
           actionsDisabled={takeoverConfirmSecs <= 0}
           description={
             takeoverConfirmSecs > 0
-              ? `已接管这个 USB 接收器。\n请确认电脑键盘和鼠标还能正常用，然后点「保持接管」；不点的话 ${takeoverConfirmSecs} 秒后自动还原。`
-              : "时间到了，正在把接收器还原成系统驱动，请稍候几秒；完成后可以再点一次「开启接管」。"
+              ? tf(
+                  "已接管这个 USB 接收器。\n请确认电脑键盘和鼠标还能正常用，然后点「保持接管」；不点的话 {sec} 秒后自动还原。",
+                  'USB receiver takeover is active.\nConfirm your PC keyboard and mouse still work normally, then click "Keep Takeover". Otherwise it reverts automatically in {sec}s.',
+                  { sec: takeoverConfirmSecs }
+                )
+              : tr(
+                  "时间到了，正在把接收器还原成系统驱动，请稍候几秒；完成后可以再点一次「开启接管」。",
+                  'Time expired — restoring the system driver. Wait a few seconds, then you can try "Take Over" again.'
+                )
           }
-          confirmLabel="保持接管"
-          secondaryLabel="立即还原"
+          confirmLabel={tr("保持接管", "Keep Takeover")}
+          secondaryLabel={tr("立即还原", "Revert Now")}
           onConfirm={() => {
             setTakeoverConfirmSecs(null);
             void confirmExclusiveTakeover(true);
@@ -1774,7 +2080,13 @@ export default function App() {
           onEnableExclusive={async () => {
             const target = resolveActiveTakeoverTarget();
             if (!target) {
-              tell("未检测到可切换的 USB 接收器，请先插入遥控器接收器再试。", true);
+              tell(
+                tr(
+                  "未检测到可切换的 USB 接收器，请先插入遥控器接收器再试。",
+                  "No switchable USB receiver detected — plug in your receiver and try again."
+                ),
+                true
+              );
               return;
             }
             setExclusiveBusy(true);
@@ -1785,10 +2097,10 @@ export default function App() {
                 target.product,
                 target.instanceId
               );
-              tell(msg);
+              tell(localizeBackendMessage(msg));
               await pollOnboardingStatus();
             } catch (err) {
-              tell(String(err), true);
+              tell(localizeBackendMessage(String(err)), true);
             } finally {
               setExclusiveBusy(false);
             }
@@ -1838,13 +2150,21 @@ export default function App() {
           <img src={appIconSvg} alt="10RemoteHub" className="rh-brand-icon" />
           <div>
             <div className="rh-brand-name">10RemoteHub</div>
-            <div className="rh-brand-sub">{voiceLive ? "正在语音输入…" : "遥控器 · 按键 · 语音"}</div>
+            <div className="rh-brand-sub">
+              {voiceLive
+                ? tr("正在语音输入…", "Listening…")
+                : tr("遥控器 · 按键 · 语音", "Remotes · Keys · Voice")}
+            </div>
           </div>
         </div>
 
-        <nav className="rh-nav" aria-label="主导航">
-          {NAV_TABS.map((item, idx) => {
+        <nav className="rh-nav" aria-label={tr("主导航", "Main Navigation")}>
+          {visibleNavTabs.map((item, idx) => {
             const disabled = !hasRemote && (item.id === "mapping" || item.id === "voice");
+            const livePhones =
+              item.id === "phone"
+                ? (phoneOverview?.clients.filter((c) => c.authed).length ?? 0)
+                : 0;
             return (
               <button
                 key={item.id}
@@ -1855,8 +2175,15 @@ export default function App() {
               >
                 <NavIcon kind={item.id} />
                 <span>{item.label}</span>
+                {livePhones > 0 && (
+                  <span
+                    className="rh-nav-dot"
+                    style={{ background: "var(--good)" }}
+                    aria-label={tf("已连接 {n} 台手机", "{n} phone(s) connected", { n: livePhones })}
+                  />
+                )}
                 {item.id === "settings" && hasVisibleUpdate && (
-                  <span className="rh-nav-dot" aria-label="有可用更新" />
+                  <span className="rh-nav-dot" aria-label={tr("有可用更新", "Update available")} />
                 )}
                 <span className="rh-nav-shortcut">{`${modSymbol}${idx + 1}`}</span>
               </button>
@@ -1867,17 +2194,19 @@ export default function App() {
         {/* Active Remote Status Card */}
         <div className="rh-side-section">
           <div className="rh-side-label-row">
-            <span className="rh-side-caption">当前遥控器</span>
+            <span className="rh-side-caption">{tr("当前遥控器", "Active Remote")}</span>
           </div>
           <div className="rh-side-card">
             {library && library.remotes.length > 1 ? (
               <select
                 className="rh-select is-sm"
-                aria-label="切换当前遥控器"
+                aria-label={tr("切换当前遥控器", "Switch active remote")}
                 value={activeRemote?.id ?? ""}
                 onChange={(e) => {
                   const next = e.target.value;
-                  guardUnsavedText(() => void persistLibrary({ ...library, active: next }, "已切换遥控器"));
+                  guardUnsavedText(
+                    () => void persistLibrary({ ...library, active: next }, tr("已切换遥控器", "Switched remote"))
+                  );
                 }}
               >
                 {library.remotes.map((r) => (
@@ -1888,7 +2217,7 @@ export default function App() {
               </select>
             ) : (
               <div className="rh-side-remote-name" title={activeRemote?.name ?? ""}>
-                {activeRemote?.name ?? "未添加遥控器"}
+                {activeRemote?.name ?? tr("未添加遥控器", "No remote added")}
               </div>
             )}
 
@@ -1913,11 +2242,11 @@ export default function App() {
                   className="rh-link-btn"
                   onClick={() => setAddRemoteOpen(true)}
                 >
-                  添加遥控器
+                  {tr("添加设备", "Add Device")}
                 </button>
               ) : (
                 <button type="button" className="rh-link-btn" onClick={() => setTab("settings")}>
-                  通用设置
+                  {tr("通用设置", "Settings")}
                 </button>
               )}
               <button
@@ -1926,17 +2255,29 @@ export default function App() {
                 disabled={redetecting}
                 onClick={() => {
                   setRedetecting(true);
-                  tell("正在重新检测遥控器与组件状态…");
+                  tell(tr("正在重新检测遥控器与组件状态…", "Re-detecting remotes and components…"));
                   void retryConnection()
                     .then(
-                      () => tell("已重新检测；接收器重新接管需要几秒，状态会自动更新"),
-                      (e) => tell(`重新检测失败：${String(e)}`, true)
+                      () =>
+                        tell(
+                          tr(
+                            "已重新检测；接收器重新接管需要几秒，状态会自动更新",
+                            "Re-detection triggered — receiver reconnect takes a few seconds and updates automatically"
+                          )
+                        ),
+                      (e) =>
+                        tell(
+                          tf("重新检测失败：{err}", "Re-detect failed: {err}", {
+                            err: localizeBackendMessage(String(e)),
+                          }),
+                          true
+                        )
                     )
                     .then(() => refresh())
                     .finally(() => setRedetecting(false));
                 }}
               >
-                {redetecting ? "检测中…" : "重新检测"}
+                {redetecting ? tr("检测中…", "Checking…") : tr("重新检测", "Re-detect")}
               </button>
             </div>
           </div>
@@ -1952,8 +2293,10 @@ export default function App() {
                 setOnboardingOpen(true);
               }}
             >
-              <span>还差 {pendingSetup.count} 步设置</span>
-              <span>去完成 →</span>
+              <span>
+                {tf("还差 {n} 步设置", "{n} setup step(s) left", { n: pendingSetup.count })}
+              </span>
+              <span>{tr("去完成 →", "Finish →")}</span>
             </button>
           </div>
         )}
@@ -1965,8 +2308,10 @@ export default function App() {
               className="rh-update-banner-btn"
               onClick={() => setUpdateModalOpen(true)}
             >
-              <span>发现新版本 v{updateCheck.release.version}</span>
-              <span>查看 →</span>
+              <span>
+                {tf("发现新版本 v{ver}", "Update v{ver} ready", { ver: updateCheck.release.version })}
+              </span>
+              <span>{tr("查看 →", "View →")}</span>
             </button>
           </div>
         )}
@@ -1975,13 +2320,13 @@ export default function App() {
         {tab === "mapping" && activeRemote && activeProfile && (
           <div className="rh-side-section is-bottom">
             <div className="rh-side-label-row">
-              <span className="rh-side-caption">配置方案</span>
+              <span className="rh-side-caption">{tr("配置方案", "Profiles")}</span>
               <div style={{ display: "inline-flex", gap: 4 }}>
                 <button type="button" className="rh-link-btn" onClick={() => void handleCreateProfile()}>
-                  新建…
+                  {tr("新建…", "New…")}
                 </button>
                 <button type="button" className="rh-link-btn" onClick={() => void handleRenameProfile()}>
-                  重命名
+                  {tr("重命名", "Rename")}
                 </button>
               </div>
             </div>
@@ -1991,7 +2336,7 @@ export default function App() {
                 <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                   <select
                     className="rh-select is-sm"
-                    aria-label="切换配置方案"
+                    aria-label={tr("切换配置方案", "Switch profile")}
                     value={activeProfile.id}
                     onChange={(e) => {
                       if (!library) return;
@@ -2007,7 +2352,7 @@ export default function App() {
                                   : r
                               ),
                             },
-                            "已切换配置方案"
+                            tr("已切换配置方案", "Switched profile")
                           )
                       );
                     }}
@@ -2021,10 +2366,10 @@ export default function App() {
                   <button
                     type="button"
                     className="rh-link-btn is-danger"
-                    title="删除当前方案"
+                    title={tr("删除当前方案", "Delete current profile")}
                     onClick={() => void handleDeleteProfile()}
                   >
-                    删
+                    {tr("删", "Del")}
                   </button>
                 </div>
               ) : (
@@ -2037,26 +2382,35 @@ export default function App() {
                 <button
                   type="button"
                   className="rh-btn is-sm is-quiet"
-                  title="支持导入完整备份、旧版配置文件或单方案配置"
+                  title={tr(
+                    "支持导入完整备份、旧版配置文件或单方案配置",
+                    "Import full backups, legacy configs, or single profiles"
+                  )}
                   onClick={() => importProfileRef.current?.click()}
                 >
-                  导入备份…
+                  {tr("导入备份…", "Import…")}
                 </button>
                 <button
                   type="button"
                   className="rh-btn is-sm is-quiet"
-                  title="导出遥控器照片、全部方案、语音设置与每颗按键初始报文"
+                  title={tr(
+                    "导出遥控器照片、全部方案、语音设置与每颗按键初始报文",
+                    "Export remote photo, all profiles, voice settings, and raw key packets"
+                  )}
                   onClick={() => void handleExportBackup(activeRemote)}
                 >
-                  导出备份…
+                  {tr("导出备份…", "Backup…")}
                 </button>
                 <button
                   type="button"
                   className="rh-btn is-sm is-quiet"
-                  title="只导出当前方案的按键映射与应用层（.json），可在其他遥控器或电脑上导入"
+                  title={tr(
+                    "只导出当前方案的按键映射与应用层（.json），可在其他遥控器或电脑上导入",
+                    "Export only this profile's key mappings and app layers (.json)"
+                  )}
                   onClick={() => void handleExportProfile()}
                 >
-                  导出方案…
+                  {tr("导出方案…", "Profile…")}
                 </button>
               </div>
             </div>
@@ -2071,7 +2425,12 @@ export default function App() {
         {configLoadError && (
           <div className="rh-corrupt-banner" role="alert">
             <div style={{ flex: "1 1 320px" }}>
-              <strong>现有配置文件读取失败（已阻止自动覆盖，原文件仍保留）</strong>
+              <strong>
+                {tr(
+                  "现有配置文件读取失败（已阻止自动覆盖，原文件仍保留）",
+                  "Failed to load existing config (auto-overwrite blocked; original file preserved)"
+                )}
+              </strong>
               <div className="rh-card-caption">{configLoadError}</div>
             </div>
             <div style={{ display: "inline-flex", gap: 8 }}>
@@ -2085,15 +2444,27 @@ export default function App() {
                     await refresh();
                     tell(
                       backupPath
-                        ? `已将损坏的原配置备份至 ${backupPath}，现在可重新配置或导入备份`
-                        : "已解除只读保护，可重新配置或导入备份"
+                        ? tf(
+                            "已将损坏的原配置备份至 {path}，现在可重新配置或导入备份",
+                            "Corrupt config backed up to {path}. You can now reconfigure or import a backup.",
+                            { path: backupPath }
+                          )
+                        : tr(
+                            "已解除只读保护，可重新配置或导入备份",
+                            "Read-only lock cleared — you can now reconfigure or import a backup."
+                          )
                     );
                   } catch (err) {
-                    tell(`备份恢复失败：${String(err)}`, true);
+                    tell(
+                      tf("备份恢复失败：{err}", "Backup & reset failed: {err}", {
+                        err: localizeBackendMessage(String(err)),
+                      }),
+                      true
+                    );
                   }
                 }}
               >
-                备份原文件并重置
+                {tr("备份原文件并重置", "Back Up & Reset")}
               </button>
             </div>
           </div>
@@ -2110,14 +2481,14 @@ export default function App() {
                 className="rh-btn"
                 onClick={() => importProfileRef.current?.click()}
               >
-                导入备份…
+                {tr("导入备份…", "Import Backup…")}
               </button>
               <button
                 type="button"
                 className="rh-btn is-primary"
                 onClick={() => setAddRemoteOpen(true)}
               >
-                + 添加遥控器
+                {tr("+ 添加设备", "+ Add Device")}
               </button>
             </div>
           )}
@@ -2126,10 +2497,13 @@ export default function App() {
         {/* PAGE 1: 我的遥控器 */}
         {tab === "remotes" && (
           <div className="rh-page-scroll">
-            {(!library || library.remotes.length === 0) && (
+            {(!library || library.remotes.length === 0) && !phoneOverview?.enabled && (
               <div className="rh-empty-box">
                 <div>
-                  还没有添加遥控器。插入接收器或连接蓝牙遥控器后点击「添加遥控器」，或直接导入之前保存的备份文件恢复配置与照片。
+                  {tr(
+                    "还没有添加任何控制设备。点击「添加设备」可选择物理遥控器（USB / 蓝牙）或开启微信扫码遥控，也可直接导入备份文件恢复配置。",
+                    'No devices added yet. Click "Add Device" to set up a physical remote (USB / Bluetooth) or enable WeChat QR Remote, or import a saved backup.'
+                  )}
                 </div>
                 <div style={{ display: "inline-flex", gap: 8, flexWrap: "wrap" }}>
                   <button
@@ -2137,17 +2511,129 @@ export default function App() {
                     className="rh-btn is-primary"
                     onClick={() => setAddRemoteOpen(true)}
                   >
-                    + 添加第一只遥控器
+                    {tr("+ 添加设备", "+ Add Device")}
                   </button>
                   <button
                     type="button"
                     className="rh-btn"
                     onClick={() => importProfileRef.current?.click()}
                   >
-                    从备份导入…
+                    {tr("从备份导入…", "Import from Backup…")}
                   </button>
                 </div>
               </div>
+            )}
+
+            {phoneOverview?.enabled && (
+              <article className="rh-remote-card is-active">
+                <div
+                  className="rh-remote-thumb"
+                  style={{
+                    display: "grid",
+                    placeItems: "center",
+                    padding: 10,
+                    background: "#ffffff",
+                  }}
+                >
+                  {phoneOverview.qr_svg ? (
+                    <div
+                      style={{ width: 64, height: 64 }}
+                      aria-hidden="true"
+                      dangerouslySetInnerHTML={{ __html: phoneOverview.qr_svg }}
+                    />
+                  ) : (
+                    <span className="rh-card-caption">QR</span>
+                  )}
+                </div>
+                <div className="rh-remote-info">
+                  <div className="rh-remote-title-row">
+                    <span className="rh-remote-name">{tr("微信扫码遥控", "Phone QR Remote")}</span>
+                    <StatusPill
+                      tone={
+                        !phoneOverview.running
+                          ? "bad"
+                          : phoneOverview.clients.some((c) => c.authed)
+                            ? "ok"
+                            : "accent"
+                      }
+                    >
+                      {!phoneOverview.running
+                        ? tr("未运行", "Stopped")
+                        : phoneOverview.clients.some((c) => c.authed)
+                          ? tf("已连接 {n} 台手机", "{n} phone(s) live", {
+                              n: phoneOverview.clients.filter((c) => c.authed).length,
+                            })
+                          : tr("等待手机扫码", "Ready to Scan")}
+                    </StatusPill>
+                  </div>
+                  <div className="rh-remote-meta">
+                    {tf(
+                      "局域网 Wi-Fi · {addr} · 微信小程序触控板、体感飞鼠与快捷面板",
+                      "LAN Wi-Fi · {addr} · WeChat Mini-Program Touchpad, Air Mouse & Panels",
+                      { addr: `${phoneOverview.host_ip}:${phoneOverview.port}` }
+                    )}
+                  </div>
+                  <div className="rh-remote-actions">
+                    <button
+                      type="button"
+                      className="rh-btn is-sm is-primary"
+                      onClick={() => setTab("phone")}
+                    >
+                      {tr("打开配对码与面板配置", "Open QR & Panel Config")}
+                    </button>
+                    <button
+                      type="button"
+                      className="rh-link-btn"
+                      onClick={() => {
+                        setConfirmDialog({
+                          title: tr("更换新的配对码？", "Generate a New Pairing Code?"),
+                          description: tr(
+                            "更换后旧二维码立即失效，所有以前配对过的手机都需要重新扫码一次。",
+                            "Existing QR codes will stop working immediately, and previously paired phones must scan again."
+                          ),
+                          confirmLabel: tr("换新配对码", "Regenerate Code"),
+                          danger: true,
+                          onConfirm: async () => {
+                            setConfirmDialog(null);
+                            const next = await regeneratePhoneRemoteToken();
+                            setPhoneOverview(next);
+                            tell(tr("已生成新配对码", "Generated a new pairing code"));
+                          },
+                        });
+                      }}
+                    >
+                      {tr("换新配对码", "New Pairing Code")}
+                    </button>
+                    <button
+                      type="button"
+                      className="rh-link-btn is-danger"
+                      onClick={() => {
+                        setConfirmDialog({
+                          title: tr("关闭微信扫码遥控？", "Disable Phone QR Remote?"),
+                          description: tr(
+                            "关闭后将断开已连手机并停止局域网监听端口；保存过的面板配置仍保留在电脑上，随时可在「添加设备」中重新开启。",
+                            "This disconnects phones and closes the LAN port. Saved panel profiles remain on disk and can be re-enabled anytime."
+                          ),
+                          confirmLabel: tr("关闭移除", "Disable"),
+                          danger: true,
+                          onConfirm: async () => {
+                            setConfirmDialog(null);
+                            try {
+                              const next = await setPhoneRemoteEnabled(false);
+                              setPhoneOverview(next);
+                              tell(tr("已关闭微信扫码遥控", "Disabled Phone QR Remote"));
+                            } catch (err) {
+                              tell(localizeBackendMessage(String(err)), true);
+                            }
+                          },
+                        });
+                      }}
+                    >
+                      {tr("关闭移除", "Disable")}
+                    </button>
+                  </div>
+                </div>
+              </article>
             )}
 
             {library?.remotes.map((remote) => {
@@ -2156,12 +2642,15 @@ export default function App() {
                 remote.profiles[0];
               const thumb = profile ? resolveProfilePhotoSrc(profile) : null;
               const isCurrent = remote.id === activeRemote?.id;
-              const transports = remote.connections.map((c) => c.transport).join(" / ") || "USB";
+              const transports =
+                remote.connections.map((c) => displayTransport(c.transport)).join(" / ") || "USB";
               const keyCount = profile
                 ? profile.buttons.filter((b) => isButtonConfigurable(b)).length
                 : 0;
               const schemeText =
-                remote.profiles.length > 1 ? ` · ${remote.profiles.length} 套配置方案` : "";
+                remote.profiles.length > 1
+                  ? tf(" · {n} 套配置方案", " · {n} profiles", { n: remote.profiles.length })
+                  : "";
 
               return (
                 <article
@@ -2172,16 +2661,20 @@ export default function App() {
                     {thumb ? (
                       <img src={thumb} alt={remote.name} />
                     ) : (
-                      <span className="rh-card-caption">无照片</span>
+                      <span className="rh-card-caption">{tr("无照片", "No Photo")}</span>
                     )}
                   </div>
                   <div className="rh-remote-info">
                     <div className="rh-remote-title-row">
                       <span className="rh-remote-name">{remote.name}</span>
-                      {isCurrent && <StatusPill tone="accent">正在使用</StatusPill>}
+                      {isCurrent && <StatusPill tone="accent">{tr("正在使用", "Active")}</StatusPill>}
                     </div>
                     <div className="rh-remote-meta">
-                      {transports} · {keyCount} 颗可配置按键{schemeText}
+                      {tf("{tr} · {n} 颗可配置按键{schemes}", "{tr} · {n} configurable keys{schemes}", {
+                        tr: transports,
+                        n: keyCount,
+                        schemes: schemeText,
+                      })}
                     </div>
                     <div className="rh-remote-actions">
                       <button
@@ -2194,33 +2687,39 @@ export default function App() {
                           setTab("mapping");
                         }}
                       >
-                        打开按键映射
+                        {tr("打开按键映射", "Open Key Mapping")}
                       </button>
                       <button
                         type="button"
                         className="rh-link-btn"
-                        title="补录更多按键、标出语音键或重新裁切照片"
+                        title={tr(
+                          "补录更多按键、标出语音键或重新裁切照片",
+                          "Learn extra buttons, mark the Voice key, or re-crop the photo"
+                        )}
                         onClick={() => setEditingRemote(remote)}
                       >
-                        补录按键 / 照片
+                        {tr("补录按键 / 照片", "Learn Keys / Photo")}
                       </button>
                       <button
                         type="button"
                         className="rh-link-btn"
-                        title="导出此遥控器的完整配置、照片与按键初始报文"
+                        title={tr(
+                          "导出此遥控器的完整配置、照片与按键初始报文",
+                          "Export this remote's full config, photo, and raw key packets"
+                        )}
                         onClick={() => void handleExportBackup(remote)}
                       >
-                        导出备份
+                        {tr("导出备份", "Export Backup")}
                       </button>
                       <button
                         type="button"
                         className="rh-link-btn"
                         onClick={() => {
                           setPromptDialog({
-                            title: "重命名遥控器",
+                            title: tr("重命名遥控器", "Rename Remote"),
                             initialValue: remote.name,
-                            placeholder: "输入新的遥控器名称",
-                            confirmLabel: "保存名称",
+                            placeholder: tr("输入新的遥控器名称", "Enter new remote name"),
+                            confirmLabel: tr("保存名称", "Save Name"),
                             onConfirm: (renamed) => {
                               setPromptDialog(null);
                               if (renamed === remote.name) return;
@@ -2231,22 +2730,26 @@ export default function App() {
                                     r.id === remote.id ? { ...r, name: renamed } : r
                                   ),
                                 },
-                                `已重命名为「${renamed}」`
+                                tf("已重命名为「{name}」", 'Renamed to "{name}"', { name: renamed })
                               );
                             },
                           });
                         }}
                       >
-                        重命名
+                        {tr("重命名", "Rename")}
                       </button>
                       <button
                         type="button"
                         className="rh-link-btn is-danger"
                         onClick={() => {
                           setConfirmDialog({
-                            title: "删除遥控器",
-                            description: `确定删除「${remote.name}」及它的 ${remote.profiles.length} 套配置方案吗？此操作无法撤销。`,
-                            confirmLabel: "删除遥控器",
+                            title: tr("删除遥控器", "Delete Remote"),
+                            description: tf(
+                              "确定删除「{name}」及它的 {n} 套配置方案吗？此操作无法撤销。",
+                              'Delete "{name}" and its {n} profile(s)? This cannot be undone.',
+                              { name: remote.name, n: remote.profiles.length }
+                            ),
+                            confirmLabel: tr("删除遥控器", "Delete Remote"),
                             danger: true,
                             onConfirm: () => {
                               setConfirmDialog(null);
@@ -2257,13 +2760,15 @@ export default function App() {
                                   active: remaining[0]?.id ?? "",
                                   remotes: remaining,
                                 },
-                                `已删除遥控器「${remote.name}」`
+                                tf("已删除遥控器「{name}」", 'Deleted remote "{name}"', {
+                                  name: remote.name,
+                                })
                               );
                             },
                           });
                         }}
                       >
-                        删除
+                        {tr("删除", "Delete")}
                       </button>
                     </div>
                   </div>
@@ -2285,27 +2790,53 @@ export default function App() {
           </div>
         )}
 
+        {/* PAGE 2b: 微信扫码遥控 (QR Pairing + Embedded H5 Panel Editor) */}
+        {tab === "phone" && phoneOverview && (
+          <PhoneRemoteView
+            overview={phoneOverview}
+            onUpdated={setPhoneOverview}
+            onToast={tell}
+            onDisable={async () => {
+              try {
+                const next = await setPhoneRemoteEnabled(false);
+                setPhoneOverview(next);
+                setTab("remotes");
+                tell(tr("已关闭微信扫码遥控", "Disabled Phone QR Remote"));
+              } catch (err) {
+                tell(localizeBackendMessage(String(err)), true);
+              }
+            }}
+          />
+        )}
+
         {/* PAGE 2: 按键映射 (Visual RemoteCanvas + Integrated App Layer Bar + Right Inspector) */}
         {tab === "mapping" && activeRemote && activeProfile && (
           <div className="rh-page-fixed">
             <div className="rh-canvas-column">
               {/* Integrated App Layer Bar (0.3.2 signature design!) */}
               <div className="rh-layer-toolbar">
-                <span className="rh-layer-label">编辑层</span>
+                <span className="rh-layer-label">{tr("编辑层", "Layer")}</span>
                 <select
                   className="rh-select is-sm rh-layer-select"
-                  aria-label="选择当前编辑的按键层"
-                  title="「全局默认」对所有应用生效；应用层只在指定应用处于前台时生效，没改的键继续用全局默认。"
+                  aria-label={tr("选择当前编辑的按键层", "Choose editing layer")}
+                  title={tr(
+                    "「全局默认」对所有应用生效；应用层只在指定应用处于前台时生效，没改的键继续用全局默认。",
+                    '"Global Default" applies everywhere; an App Layer applies only while that app is focused, inheriting unassigned keys.'
+                  )}
                   value={editingLayerId}
                   onChange={(e) => {
                     const next = e.target.value;
                     guardUnsavedText(() => setEditingLayerId(next));
                   }}
                 >
-                  <option value="">全局默认</option>
+                  <option value="">{tr("全局默认", "Global Default")}</option>
                   {activeProfile.app_layers.map((l) => {
                     const count = Object.keys(l.overrides).length;
-                    const suffix = !l.enabled ? "（已停用）" : count > 0 ? `（${count} 键）` : "";
+                    const suffix = !l.enabled
+                      ? tr("（已停用）", " (Disabled)")
+                      : count > 0
+                        ? tf("（{n} 键）", " ({n} keys)", { n: count })
+                        : "";
                     return (
                       <option key={l.id} value={l.id}>
                         {l.name}
@@ -2318,10 +2849,13 @@ export default function App() {
                 <button
                   type="button"
                   className="rh-btn is-sm is-quiet"
-                  title="为指定应用创建专属按键覆盖层；未设置的按键继续继承全局默认"
+                  title={tr(
+                    "为指定应用创建专属按键覆盖层；未设置的按键继续继承全局默认",
+                    "Create an app-specific override layer; unassigned keys inherit Global Default"
+                  )}
                   onClick={() => setAddLayerOpen(true)}
                 >
-                  + 应用层…
+                  {tr("+ 应用层…", "+ App Layer…")}
                 </button>
 
                 {editingLayer && (
@@ -2331,8 +2865,14 @@ export default function App() {
                       className="rh-btn is-sm is-quiet"
                       title={
                         editingLayer.enabled
-                          ? "暂时不用这一层：那个应用在前台时也按全局默认执行，层里的设置保留。"
-                          : "重新启用这一层：那个应用在前台时按这一层的设置执行。"
+                          ? tr(
+                              "暂时不用这一层：那个应用在前台时也按全局默认执行，层里的设置保留。",
+                              "Temporarily bypass this layer while keeping its overrides saved."
+                            )
+                          : tr(
+                              "重新启用这一层：那个应用在前台时按这一层的设置执行。",
+                              "Re-enable this layer when the target app is in the foreground."
+                            )
                       }
                       onClick={() =>
                         void updateActiveProfile(
@@ -2343,20 +2883,27 @@ export default function App() {
                             ),
                           }),
                           editingLayer.enabled
-                            ? `已停用「${editingLayer.name}」层`
-                            : `已启用「${editingLayer.name}」层`
+                            ? tf("已停用「{name}」层", 'Disabled layer "{name}"', {
+                                name: editingLayer.name,
+                              })
+                            : tf("已启用「{name}」层", 'Enabled layer "{name}"', {
+                                name: editingLayer.name,
+                              })
                         )
                       }
                     >
-                      {editingLayer.enabled ? "停用此层" : "启用此层"}
+                      {editingLayer.enabled ? tr("停用此层", "Disable Layer") : tr("启用此层", "Enable Layer")}
                     </button>
                     <button
                       type="button"
                       className="rh-link-btn is-danger"
-                      title="删除这一层和它的全部按键设置；全局默认不受影响。"
+                      title={tr(
+                        "删除这一层和它的全部按键设置；全局默认不受影响。",
+                        "Delete this layer and all its overrides (Global Default stays intact)."
+                      )}
                       onClick={() => void handleDeleteCurrentLayer()}
                     >
-                      删除层
+                      {tr("删除层", "Delete Layer")}
                     </button>
                   </>
                 )}
@@ -2364,12 +2911,15 @@ export default function App() {
                 {activeProfile.app_layers.length > 0 && (
                   <div
                     className="rh-layer-auto"
-                    title="根据当前前台应用自动切换按键层；关闭后固定使用全局默认层"
+                    title={tr(
+                      "根据当前前台应用自动切换按键层；关闭后固定使用全局默认层",
+                      "Automatically switch layers based on the focused app; turn off to stay on Global Default"
+                    )}
                   >
-                    <span>自动切层</span>
+                    <span>{tr("自动切层", "Auto-switch")}</span>
                     <ToggleSwitch
                       checked={activeRemote.voice.app_layers_enabled}
-                      ariaLabel="按前台应用自动切换按键层"
+                      ariaLabel={tr("按前台应用自动切换按键层", "Auto-switch layers by active app")}
                       onChange={(enabled) => void handleUpdateVoice({ app_layers_enabled: enabled })}
                     />
                   </div>
@@ -2379,26 +2929,40 @@ export default function App() {
                   className="rh-layer-count"
                   title={
                     editingLayer
-                      ? "其余未覆盖的按键与手势自动继承全局默认层"
-                      : "全局默认层已配置动作的按键数量"
+                      ? tr(
+                          "其余未覆盖的按键与手势自动继承全局默认层",
+                          "Unassigned keys and gestures inherit from Global Default"
+                        )
+                      : tr("全局默认层已配置动作的按键数量", "Buttons with actions assigned in Global Default")
                   }
                 >
                   {editingLayer
-                    ? `已覆盖 ${assignedCount} / ${configurableList.length}`
-                    : `已分配 ${assignedCount} / ${configurableList.length}`}
+                    ? tf("已覆盖 {a} / {b}", "{a} / {b} overridden", {
+                        a: assignedCount,
+                        b: configurableList.length,
+                      })
+                    : tf("已分配 {a} / {b}", "{a} / {b} assigned", {
+                        a: assignedCount,
+                        b: configurableList.length,
+                      })}
                 </span>
               </div>
 
               {editMode && (
                 <div className="rh-edit-banner">
-                  <span>框选模式：在遥控器照片上拖出该按键的新位置，松手即保存。</span>
+                  <span>
+                    {tr(
+                      "框选模式：在遥控器照片上拖出该按键的新位置，松手即保存。",
+                      "Region edit mode: drag on the remote photo to place this button — saves on release."
+                    )}
+                  </span>
                   <button
                     type="button"
                     className="rh-btn is-sm"
-                    title="结束框选，回到正常的按键设置。"
+                    title={tr("结束框选，回到正常的按键设置。", "Exit region editing and return to normal mapping.")}
                     onClick={() => setEditMode(false)}
                   >
-                    完成框选
+                    {tr("完成框选", "Done")}
                   </button>
                 </div>
               )}
@@ -2432,7 +2996,7 @@ export default function App() {
                       ...p,
                       buttons: p.buttons.map((b) => (b.id === selectedBtn.id ? { ...b, rect } : b)),
                     }),
-                    `已更新「${selectedBtn.name}」位置`
+                    tf("已更新「{btn}」位置", 'Updated position of "{btn}"', { btn: selectedBtn.name })
                   );
                 }}
                 onRequestPhotoUpload={() => photoUploadRef.current?.click()}
@@ -2529,8 +3093,8 @@ export default function App() {
               onMuteInLayer={(g) => void handleMuteInLayer(g)}
               onTestAction={(act) =>
                 void testAction(act)
-                  .then(() => tell("已执行一次测试动作"))
-                  .catch((e) => tell(String(e), true))
+                  .then(() => tell(tr("已执行一次测试动作", "Test action executed")))
+                  .catch((e) => tell(localizeBackendMessage(String(e)), true))
               }
               onUpdateVoice={(patch) => void handleUpdateVoice(patch)}
               onGoVoiceSettings={() => setTab("voice")}
@@ -2541,7 +3105,7 @@ export default function App() {
                     ...p,
                     buttons: p.buttons.map((b) => (b.id === selectedBtn.id ? { ...b, name } : b)),
                   }),
-                  `已将按键重命名为「${name}」`
+                  tf("已将按键重命名为「{name}」", 'Renamed button to "{name}"', { name })
                 );
               }}
               onUpdateRect={(rect) => {
@@ -2558,9 +3122,13 @@ export default function App() {
                 const targetId = selectedBtn.id;
                 const targetName = selectedBtn.name;
                 setConfirmDialog({
-                  title: "移除按键",
-                  description: `确定移除按键「${targetName}」吗？移除后可点击底部「撤销上一步」恢复。`,
-                  confirmLabel: "移除按键",
+                  title: tr("移除按键", "Remove Button"),
+                  description: tf(
+                    "确定移除按键「{name}」吗？移除后可点击底部「撤销上一步」恢复。",
+                    'Remove button "{name}"? You can click "Undo" at the bottom to restore it.',
+                    { name: targetName }
+                  ),
+                  confirmLabel: tr("移除按键", "Remove Button"),
                   danger: true,
                   onConfirm: () => {
                     setConfirmDialog(null);
@@ -2575,7 +3143,7 @@ export default function App() {
                           return { ...layer, overrides: nextOv };
                         }),
                       }),
-                      `已移除按键「${targetName}」`,
+                      tf("已移除按键「{name}」", 'Removed button "{name}"', { name: targetName }),
                       true
                     );
                   },
@@ -2589,15 +3157,21 @@ export default function App() {
         {/* PAGE 3: 语音设置 (5 Logical Step Cards + 1-Click Presets + Live Meter) */}
         {tab === "voice" && activeRemote && (
           <div className="rh-page-scroll">
-            <SettingCard step={1} title="语音来源" caption="选择说话时由哪个麦克风收音">
+            <SettingCard
+              step={1}
+              title={tr("语音来源", "Voice Source")}
+              caption={tr("选择说话时由哪个麦克风收音", "Choose which microphone captures your voice")}
+            >
               <div className="rh-choice-grid">
                 <button
                   type="button"
                   className={`rh-choice-card ${activeRemote.voice.mic_source === "disabled" ? "is-selected" : ""}`}
                   onClick={() => void handleUpdateVoice({ mic_source: "disabled" })}
                 >
-                  <span className="rh-choice-title">未启用</span>
-                  <span className="rh-choice-sub">暂不使用遥控器语音输入</span>
+                  <span className="rh-choice-title">{tr("未启用", "Off")}</span>
+                  <span className="rh-choice-sub">
+                    {tr("暂不使用遥控器语音输入", "Disable remote voice dictation for now")}
+                  </span>
                 </button>
                 {VOICE_SOURCE_OPTIONS.map((opt) => {
                   const selected = activeRemote.voice.mic_source === opt.id;
@@ -2614,7 +3188,12 @@ export default function App() {
                     >
                       <span className="rh-choice-title">{opt.title}</span>
                       <span className="rh-choice-sub">
-                        {disabled ? "当前遥控器不支持自带麦克风，请用电脑麦克风" : opt.subtitle}
+                        {disabled
+                          ? tr(
+                              "当前遥控器不支持自带麦克风，请用电脑麦克风",
+                              "This remote does not expose a built-in mic — use Computer Microphone instead"
+                            )
+                          : opt.subtitle}
                       </span>
                     </button>
                   );
@@ -2622,28 +3201,38 @@ export default function App() {
               </div>
               <div className="rh-voice-help-row">
                 <span className="rh-card-caption">
-                  听写不出字、找不到麦克风，或想让这只遥控器的麦克风也能用？
+                  {tr(
+                    "听写不出字、找不到麦克风，或想让这只遥控器的麦克风也能用？",
+                    "Dictation not typing, mic missing, or want to add support for this remote's mic?"
+                  )}
                 </span>
                 <button type="button" className="rh-btn is-sm is-quiet" onClick={() => void handleCopyVoiceHelp()}>
-                  复制给 AI 的求助
+                  {tr("复制给 AI 的求助", "Copy Help for AI")}
                 </button>
               </div>
             </SettingCard>
 
             {activeRemote.voice.mic_source !== "disabled" && (
               <>
-                <SettingCard step={2} title="遥控器操作" caption="设置怎么按遥控器上的语音键">
+                <SettingCard
+                  step={2}
+                  title={tr("遥控器操作", "Remote Voice Key")}
+                  caption={tr("设置怎么按遥控器上的语音键", "Choose how you press the Voice button on your remote")}
+                >
                   <SettingRow
                     bordered={false}
-                    title="语音键操作方式"
-                    description="单次录音最长 60 秒，到点自动结束并释放快捷键。"
+                    title={tr("语音键操作方式", "Recording Trigger")}
+                    description={tr(
+                      "单次录音最长 60 秒，到点自动结束并释放快捷键。",
+                      "Each session lasts up to 60 seconds and auto-stops to release the shortcut."
+                    )}
                     control={
                       <SegmentedControl
-                        ariaLabel="遥控器语音键操作方式"
+                        ariaLabel={tr("遥控器语音键操作方式", "Remote Voice key behavior")}
                         value={activeRemote.voice.record_mode}
                         options={[
-                          { value: "hold", label: "按住说话，松开结束" },
-                          { value: "toggle", label: "按一下开始，再按结束" },
+                          { value: "hold", label: tr("按住说话，松开结束", "Hold to Talk") },
+                          { value: "toggle", label: tr("按一下开始，再按结束", "Press to Toggle") },
                         ]}
                         onChange={(record_mode) => void handleUpdateVoice({ record_mode })}
                       />
@@ -2678,7 +3267,7 @@ export default function App() {
                     description={VOICE_ALIGNMENT_COPY.shortcutDesc}
                     control={
                       <ShortcutRecorder
-                        ariaLabel="录制语音软件的唤起键"
+                        ariaLabel={tr("录制语音软件的唤起键", "Record voice app trigger shortcut")}
                         keys={activeRemote.voice.trigger_keys}
                         platform={platform}
                         allowModifierOnly={true}
@@ -2697,13 +3286,13 @@ export default function App() {
                     control={
                       <SegmentedControl
                         compact
-                        ariaLabel="语音软件触发方式"
+                        ariaLabel={tr("语音软件触发方式", "Dictation trigger mode")}
                         value={activeRemote.voice.trigger_mode}
                         options={[
-                          { value: "hold", label: "按住快捷键" },
-                          { value: "toggle", label: "按一次切换" },
+                          { value: "hold", label: tr("按住快捷键", "Hold Hotkey") },
+                          { value: "toggle", label: tr("按一次切换", "Tap to Toggle") },
                           ...(activeRemote.voice.mic_source === "remote"
-                            ? [{ value: "manual" as const, label: "手动控制" }]
+                            ? [{ value: "manual" as const, label: tr("手动控制", "Manual") }]
                             : []),
                         ]}
                         onChange={(trigger_mode) => void handleUpdateVoice({ trigger_mode })}
@@ -2714,16 +3303,44 @@ export default function App() {
                   <div className="rh-voice-check-box">
                     <div className="rh-voice-check-title">{VOICE_ALIGNMENT_COPY.checkHeading}</div>
                     <div className="rh-voice-check-item">
-                      1. <strong>快捷键一致</strong>：
+                      1. <strong>{tr("快捷键一致", "Matching Hotkey")}</strong>
+                      {tr("：", ": ")}
                       {activeRemote.voice.trigger_mode === "manual"
-                        ? "当前为手动控制模式，不会发送快捷键，你可自行在语音软件里点击开始与结束。"
-                        : `打开你的语音输入法设置，确认它的语音快捷键也是「${formatChordReadable(activeRemote.voice.trigger_keys, platform)}」，触发方式为「${activeRemote.voice.trigger_mode === "hold" ? "按住快捷键说话" : "按一下开始、再按结束"}」（想用别的键也可以，两边设成一样的就行）。`}
+                        ? tr(
+                            "当前为手动控制模式，不会发送快捷键，你可自行在语音软件里点击开始与结束。",
+                            "Manual mode is selected — no hotkey is sent; start and stop dictation inside your voice app."
+                          )
+                        : tf(
+                            "打开你的语音输入法设置，确认它的语音快捷键也是「{chord}」，触发方式为「{mode}」（想用别的键也可以，两边设成一样的就行）。",
+                            'Open your dictation app settings and make sure its voice shortcut is also "{chord}" with mode "{mode}" (any shortcut works as long as both sides match).',
+                            {
+                              chord: formatChordReadable(activeRemote.voice.trigger_keys, platform),
+                              mode:
+                                activeRemote.voice.trigger_mode === "hold"
+                                  ? tr("按住快捷键说话", "Hold hotkey to talk")
+                                  : tr("按一下开始、再按结束", "Tap to start / stop"),
+                            }
+                          )}
                     </div>
                     <div className="rh-voice-check-item">
-                      2. <strong>麦克风设备</strong>：
+                      2. <strong>{tr("麦克风设备", "Microphone Device")}</strong>
+                      {tr("：", ": ")}
                       {activeRemote.voice.mic_source === "remote"
-                        ? `把语音输入法的麦克风保持为「系统默认」（说话时会自动切换到 ${isMac ? "10RemoteHub Microphone" : isWin ? "CABLE Output" : "本应用虚拟麦克风"}，松手后自动恢复原麦克风），不要在语音软件里锁死其他麦克风。`
-                        : "保持语音输入法使用你当前的电脑麦克风即可，不需要安装虚拟麦克风。"}
+                        ? tf(
+                            "把语音输入法的麦克风保持为「系统默认」（说话时会自动切换到 {dev}，松手后自动恢复原麦克风），不要在语音软件里锁死其他麦克风。",
+                            'Keep your dictation app microphone on "System Default" (it automatically switches to {dev} while speaking and restores afterward) — do not hard-lock another mic.',
+                            {
+                              dev: isMac
+                                ? "10RemoteHub Microphone"
+                                : isWin
+                                  ? "CABLE Output"
+                                  : tr("本应用虚拟麦克风", "the app's virtual microphone"),
+                            }
+                          )
+                        : tr(
+                            "保持语音输入法使用你当前的电脑麦克风即可，不需要安装虚拟麦克风。",
+                            "Keep using your computer's regular microphone in your dictation app — no virtual mic needed."
+                          )}
                     </div>
                   </div>
 
@@ -2751,39 +3368,59 @@ export default function App() {
                   <>
                     <SettingCard
                       step={4}
-                      title="遥控器麦克风与增益"
-                      caption="将遥控器收到的声音自动送入虚拟麦克风或指定的播放端路由"
+                      title={tr("遥控器麦克风与增益", "Remote Mic & Gain")}
+                      caption={tr(
+                        "将遥控器收到的声音自动送入虚拟麦克风或指定的播放端路由",
+                        "Route audio from the remote into the virtual microphone or a selected playback device"
+                      )}
                       badge={
                         <StatusPill tone={routeReady ? "ok" : "warn"}>
                           {explicitOutput
                             ? routeReady
-                              ? "所选输出设备已就绪"
-                              : "所选输出设备未找到"
+                              ? tr("所选输出设备已就绪", "Output Device Ready")
+                              : tr("所选输出设备未找到", "Output Device Missing")
                             : permissions?.virtual_mic_installed
-                              ? "虚拟麦克风已就绪"
-                              : "虚拟麦克风待就绪"}
+                              ? tr("虚拟麦克风已就绪", "Virtual Mic Ready")
+                              : tr("虚拟麦克风待就绪", "Virtual Mic Pending")}
                         </StatusPill>
                       }
                     >
                       <SettingRow
                         bordered={false}
-                        title="语音输出设备（播放端）"
+                        title={tr("语音输出设备（播放端）", "Voice Output Device (Playback)")}
                         description={
                           explicitOutput
                             ? routeReady
-                              ? "当前已指定自定义音频路由，遥控器语音将直接写入该设备。"
-                              : selectedRouteStatus?.error ||
-                                `未找到指定设备「${explicitOutput}」，请重新选择或切回默认内置虚拟麦克风。`
+                              ? tr(
+                                  "当前已指定自定义音频路由，遥控器语音将直接写入该设备。",
+                                  "Custom audio route selected — remote voice audio writes directly to this device."
+                                )
+                              : selectedRouteStatus?.error
+                                ? localizeBackendMessage(selectedRouteStatus.error)
+                                : tf(
+                                    "未找到指定设备「{dev}」，请重新选择或切回默认内置虚拟麦克风。",
+                                    'Selected device "{dev}" not found — pick another device or switch back to Auto.',
+                                    { dev: explicitOutput }
+                                  )
                             : isWin
                               ? permissions?.virtual_mic_installed
-                                ? "自动使用内置 VB-CABLE（www.vb-cable.com 捐赠软件）；也可在右侧改选其他虚拟声卡播放端。"
-                                : "安装包已内置官方原版 VB-CABLE（来自 www.vb-cable.com 捐赠软件），点击下方可一键补装；也可直接改选已安装的虚拟声卡播放端。"
-                              : "自动使用本应用内置虚拟麦克风，也可在右侧改选其他 CoreAudio 输出设备。"
+                                ? tr(
+                                    "自动使用内置 VB-CABLE（www.vb-cable.com 捐赠软件）；也可在右侧改选其他虚拟声卡播放端。",
+                                    "Automatically uses bundled VB-CABLE (donationware from www.vb-cable.com), or select another virtual playback device."
+                                  )
+                                : tr(
+                                    "安装包已内置官方原版 VB-CABLE（来自 www.vb-cable.com 捐赠软件），点击下方可一键补装；也可直接改选已安装的虚拟声卡播放端。",
+                                    "Official VB-CABLE (donationware from www.vb-cable.com) is bundled — install it below in one click, or pick an existing virtual audio device."
+                                  )
+                              : tr(
+                                  "自动使用本应用内置虚拟麦克风，也可在右侧改选其他 CoreAudio 输出设备。",
+                                  "Automatically uses the built-in virtual microphone, or choose another CoreAudio output device."
+                                )
                         }
                         control={
                           <select
                             className="rh-select"
-                            aria-label="语音输出播放设备"
+                            aria-label={tr("语音输出播放设备", "Voice output playback device")}
                             value={explicitOutput}
                             onChange={(e) => {
                               const nextDev = e.target.value;
@@ -2791,32 +3428,47 @@ export default function App() {
                               void handleUpdateVoice({ output_device: nextDev });
                             }}
                           >
-                            <option value="">自动（内置虚拟麦克风）</option>
+                            <option value="">{tr("自动（内置虚拟麦克风）", "Auto (Built-in Virtual Mic)")}</option>
                             {explicitOutput && !knownValue && (
-                              <option value={explicitOutput}>当前配置：{explicitOutput}（未检测到）</option>
+                              <option value={explicitOutput}>
+                                {tf("当前配置：{dev}（未检测到）", "Saved: {dev} (not detected)", {
+                                  dev: explicitOutput,
+                                })}
+                              </option>
                             )}
                             {audioOutputDevices.map((dev) => (
                               <option key={dev.id} value={dev.id}>
                                 {dev.name}
-                                {dev.is_virtual_mic ? "（虚拟麦克风）" : ""}
+                                {dev.is_virtual_mic ? tr("（虚拟麦克风）", " (Virtual Mic)") : ""}
                               </option>
                             ))}
                           </select>
                         }
                       />
                       <SettingRow
-                        title="虚拟麦克风状态"
+                        title={tr("虚拟麦克风状态", "Virtual Microphone Status")}
                         description={
                           isWin
                             ? permissions?.virtual_mic_installed
-                              ? "已就绪（由内置 VB-CABLE，www.vb-cable.com 捐赠软件提供）；请在语音输入法中选择「系统默认」或 CABLE Output。"
-                              : "安装包已内置官方原版 VB-CABLE（来自 www.vb-cable.com 捐赠软件），点击右侧可一键补装并自动保留你原有的默认扬声器与麦克风；如刚安装过请重启一次电脑。"
-                            : "请在语音输入法中选择「系统默认」或本应用的虚拟麦克风。"
+                              ? tr(
+                                  "已就绪（由内置 VB-CABLE，www.vb-cable.com 捐赠软件提供）；请在语音输入法中选择「系统默认」或 CABLE Output。",
+                                  'Ready (via bundled VB-CABLE, donationware from www.vb-cable.com). Select "System Default" or CABLE Output in your dictation app.'
+                                )
+                              : tr(
+                                  "安装包已内置官方原版 VB-CABLE（来自 www.vb-cable.com 捐赠软件），点击右侧可一键补装并自动保留你原有的默认扬声器与麦克风；如刚安装过请重启一次电脑。",
+                                  "Official VB-CABLE (donationware from www.vb-cable.com) is bundled — click to install while preserving your default speaker/mic. Reboot if you just installed it."
+                                )
+                            : tr(
+                                "请在语音输入法中选择「系统默认」或本应用的虚拟麦克风。",
+                                'Select "System Default" or this app\'s virtual microphone in your dictation app.'
+                              )
                         }
                         control={
                           <>
                             <StatusPill tone={permissions?.virtual_mic_installed ? "ok" : "neutral"}>
-                              {permissions?.virtual_mic_installed ? "已就绪" : "待安装"}
+                              {permissions?.virtual_mic_installed
+                                ? tr("已就绪", "Ready")
+                                : tr("待安装", "Not Installed")}
                             </StatusPill>
                             {isWin && !permissions?.virtual_mic_installed && (
                               <button
@@ -2825,7 +3477,9 @@ export default function App() {
                                 disabled={virtualMicBusy}
                                 onClick={() => void handleInstallVirtualMic()}
                               >
-                                {virtualMicBusy ? "正在安装…" : "一键安装内置虚拟麦克风"}
+                                {virtualMicBusy
+                                  ? tr("正在安装…", "Installing…")
+                                  : tr("一键安装内置虚拟麦克风", "Install Bundled Virtual Mic")}
                               </button>
                             )}
                             {isWin && permissions?.virtual_mic_installed && (
@@ -2833,10 +3487,13 @@ export default function App() {
                                 type="button"
                                 className="rh-btn is-sm"
                                 disabled={vmicChecking}
-                                title="往 CABLE Input 播一段测试音，看 CABLE Output 能否收到"
+                                title={tr(
+                                  "往 CABLE Input 播一段测试音，看 CABLE Output 能否收到",
+                                  "Play a test tone into CABLE Input and verify CABLE Output receives it"
+                                )}
                                 onClick={() => void handleCheckVirtualMic()}
                               >
-                                {vmicChecking ? "正在检查…" : "检查虚拟声卡"}
+                                {vmicChecking ? tr("正在检查…", "Checking…") : tr("检查虚拟声卡", "Test Loopback")}
                               </button>
                             )}
                             {isWin && (
@@ -2845,10 +3502,15 @@ export default function App() {
                                 className="rh-link-btn"
                                 onClick={() => {
                                   void openPermissionSettings("vbcable");
-                                  tell("已在浏览器打开 VB-CABLE 官网（www.vb-cable.com，捐赠软件）");
+                                  tell(
+                                    tr(
+                                      "已在浏览器打开 VB-CABLE 官网（www.vb-cable.com，捐赠软件）",
+                                      "Opened VB-CABLE website in your browser (www.vb-cable.com, donationware)"
+                                    )
+                                  );
                                 }}
                               >
-                                VB-CABLE 官网
+                                {tr("VB-CABLE 官网", "VB-CABLE Site")}
                               </button>
                             )}
                             <button
@@ -2856,75 +3518,96 @@ export default function App() {
                               className="rh-btn is-sm"
                               onClick={() => {
                                 void refresh();
-                                tell("已重新检测虚拟麦克风状态");
+                                tell(tr("已重新检测虚拟麦克风状态", "Re-checked virtual microphone status"));
                               }}
                             >
-                              重新检测
+                              {tr("重新检测", "Re-detect")}
                             </button>
                           </>
                         }
                       />
                       {isWin && (
                         <SettingRow
-                          title="录下遥控器的声音（排查用）"
-                          description="开启后每次用遥控器麦克风说话，会存两份录音：送进虚拟麦克风的声音，和从 CABLE Output 实际录到的声音（也就是输入法能听到的）。只保留最近 5 次、只存在本机，重启 App 后自动关闭。"
+                          title={tr("录下遥控器的声音（排查用）", "Record Remote Audio Takes (Diagnostics)")}
+                          description={tr(
+                            "开启后每次用遥控器麦克风说话，会存两份录音：送进虚拟麦克风的声音，和从 CABLE Output 实际录到的声音（也就是输入法能听到的）。只保留最近 5 次、只存在本机，重启 App 后自动关闭。",
+                            "When enabled, each dictation saves two local WAV clips: audio sent into CABLE Input and audio captured from CABLE Output. Keeps the latest 5 takes locally and resets on restart."
+                          )}
                           control={
                             <>
                               <ToggleSwitch
-                                ariaLabel="录下遥控器的声音"
+                                ariaLabel={tr("录下遥控器的声音", "Record remote audio takes")}
                                 checked={takeRecording}
                                 onChange={(on) =>
                                   void setVoiceTakeRecording(on)
                                     .then((now) => {
                                       setTakeRecording(now);
-                                      tell(now ? "已开启：接下来每次说话都会存一份录音" : "已关闭录音");
+                                      tell(
+                                        now
+                                          ? tr(
+                                              "已开启：接下来每次说话都会存一份录音",
+                                              "Enabled — upcoming voice takes will be saved locally"
+                                            )
+                                          : tr("已关闭录音", "Take recording disabled")
+                                      );
                                     })
-                                    .catch((e) => tell(String(e), true))
+                                    .catch((e) => tell(localizeBackendMessage(String(e)), true))
                                 }
                               />
                               <button type="button" className="rh-btn is-sm is-quiet" onClick={() => void openVoiceTakesDir()}>
-                                打开录音文件夹
+                                {tr("打开录音文件夹", "Open Takes Folder")}
                               </button>
                             </>
                           }
                         />
                       )}
                       <SettingRow
-                        title="导出日志（排查用）"
-                        description="语音有问题时导出一份日志发给开发者，和「通用设置 → 诊断与技术详情」里的是同一份：诊断状态和各日志的末尾，不含录音、输入或识别出的文字。"
+                        title={tr("导出日志（排查用）", "Export Logs (Diagnostics)")}
+                        description={tr(
+                          "语音有问题时导出一份日志发给开发者，和「通用设置 → 诊断与技术详情」里的是同一份：诊断状态和各日志的末尾，不含录音、输入或识别出的文字。",
+                          "Export a sanitized diagnostic log bundle (status and recent log tails — never includes audio, keystrokes, or dictated text)."
+                        )}
                         control={
                           <button
                             type="button"
                             className="rh-btn is-sm"
                             onClick={() =>
                               void exportLogs()
-                                .then((path) => tell(`日志已保存到桌面：${path}`))
-                                .catch((e) => tell(String(e), true))
+                                .then((path) =>
+                                  tell(tf("日志已保存到桌面：{path}", "Logs saved to Desktop: {path}", { path }))
+                                )
+                                .catch((e) => tell(localizeBackendMessage(String(e)), true))
                             }
                           >
-                            导出日志
+                            {tr("导出日志", "Export Logs")}
                           </button>
                         }
                       />
                       <SettingRow
-                        title="麦克风切换方式"
-                        description="自动切换会在说话时临时切到虚拟麦克风并在结束后恢复原设备；若你已在语音软件里固定选择了虚拟麦克风，可选「固定不切换」。"
+                        title={tr("麦克风切换方式", "Microphone Routing")}
+                        description={tr(
+                          "自动切换会在说话时临时切到虚拟麦克风并在结束后恢复原设备；若你已在语音软件里固定选择了虚拟麦克风，可选「固定不切换」。",
+                          'Auto switches to the virtual mic while speaking and restores afterward; pick "Fixed" if your dictation app already targets the virtual mic directly.'
+                        )}
                         control={
                           <SegmentedControl<"auto" | "fixed">
                             compact
-                            ariaLabel="虚拟麦克风路由方式"
+                            ariaLabel={tr("虚拟麦克风路由方式", "Virtual mic routing mode")}
                             value={activeRemote.voice.input_routing === "fixed" ? "fixed" : "auto"}
                             options={[
-                              { value: "auto", label: "自动切换并恢复" },
-                              { value: "fixed", label: "固定不切换" },
+                              { value: "auto", label: tr("自动切换并恢复", "Auto Switch & Restore") },
+                              { value: "fixed", label: tr("固定不切换", "Fixed (No Switch)") },
                             ]}
                             onChange={(input_routing) => void handleUpdateVoice({ input_routing })}
                           />
                         }
                       />
                       <SettingRow
-                        title="语音增益"
-                        description="若说话音量偏小，可适度调高软件增益（0–24 dB）。"
+                        title={tr("语音增益", "Voice Gain")}
+                        description={tr(
+                          "若说话音量偏小，可适度调高软件增益（0–24 dB）。",
+                          "Boost remote microphone volume in software if input sounds quiet (0–24 dB)."
+                        )}
                         control={
                           <div className="rh-gain-control">
                             <input
@@ -2932,7 +3615,7 @@ export default function App() {
                               min={0}
                               max={24}
                               step={1}
-                              aria-label="语音增益"
+                              aria-label={tr("语音增益", "Voice gain")}
                               value={activeRemote.voice.gain_db}
                               onChange={(e) =>
                                 void handleUpdateVoice({ gain_db: Number(e.target.value) })
@@ -2946,8 +3629,11 @@ export default function App() {
 
                     <SettingCard
                       step={5}
-                      title="实时音频检测"
-                      caption="按住遥控器语音键说话，观察下方实时电平变化"
+                      title={tr("实时音频检测", "Live Audio Monitor")}
+                      caption={tr(
+                        "按住遥控器语音键说话，观察下方实时电平变化",
+                        "Hold the Voice button and speak to watch the live input level below"
+                      )}
                       badge={
                         <div style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
                           {voiceLive && (
@@ -2956,14 +3642,19 @@ export default function App() {
                               className="rh-btn is-sm is-danger"
                               onClick={() => {
                                 void emergencyStopVoice();
-                                tell("已紧急停止当前语音并释放快捷键");
+                                tell(
+                                  tr(
+                                    "已紧急停止当前语音并释放快捷键",
+                                    "Emergency-stopped voice session and released hotkey"
+                                  )
+                                );
                               }}
                             >
-                              紧急结束语音
+                              {tr("紧急结束语音", "Emergency Stop")}
                             </button>
                           )}
                           <StatusPill tone={voiceLive ? "ok" : "neutral"}>
-                            {voiceLive ? "正在收音" : "等待语音键"}
+                            {voiceLive ? tr("正在收音", "Recording") : tr("等待语音键", "Idle")}
                           </StatusPill>
                         </div>
                       }
@@ -2972,7 +3663,7 @@ export default function App() {
                         <div
                           className="rh-meter-track"
                           role="progressbar"
-                          aria-label="遥控器音频输入电平"
+                          aria-label={tr("遥控器音频输入电平", "Remote microphone input level")}
                           aria-valuenow={voiceLevel}
                           aria-valuemin={0}
                           aria-valuemax={100}
@@ -2985,11 +3676,14 @@ export default function App() {
                         <span className="rh-meter-val">{voiceLevel}%</span>
                       </div>
                       <div className="rh-card-caption">
-                        电平有变化不代表识别软件已经收到声音；请在识别软件里再确认一次。
+                        {tr(
+                          "电平有变化不代表识别软件已经收到声音；请在识别软件里再确认一次。",
+                          "Meter movement confirms the remote is sending audio, but verify your dictation app receives it too."
+                        )}
                       </div>
                       <div className="rh-voice-help-row">
                         <label className={`rh-btn is-sm ${wavTesting || voiceLive ? "is-disabled" : ""}`}>
-                          选择 WAV 录音测试…
+                          {tr("选择 WAV 录音测试…", "Test with WAV Clip…")}
                           <input
                             type="file"
                             accept=".wav,audio/wav,audio/x-wav"
@@ -3004,13 +3698,16 @@ export default function App() {
                             className="rh-btn is-sm is-danger"
                             onClick={() => void stopWavTest().then(() => setWavTesting(false))}
                           >
-                            停止测试
+                            {tr("停止测试", "Stop Test")}
                           </button>
                         )}
                         <span className="rh-card-caption">
                           {wavTesting
-                            ? "正在把录音送进虚拟麦克风…"
-                            : "不方便说话时，用一段录音验证「虚拟麦克风 → 识别软件」这条通路。"}
+                            ? tr("正在把录音送进虚拟麦克风…", "Playing WAV clip into the virtual microphone…")
+                            : tr(
+                                "不方便说话时，用一段录音验证「虚拟麦克风 → 识别软件」这条通路。",
+                                'Test the "Virtual Mic → Dictation App" pipeline with a pre-recorded WAV clip.'
+                              )}
                         </span>
                       </div>
                     </SettingCard>
@@ -3025,18 +3722,60 @@ export default function App() {
         {/* PAGE 4: 通用设置 (100% Uniform Horizontal Controls & SettingRows) */}
         {tab === "settings" && (
           <div className="rh-page-scroll">
+            <SettingCard
+              title={tr("界面语言 / Language", "Language / 界面语言")}
+              caption={tr(
+                "切换主界面、浮窗与系统托盘菜单的显示语言，修改后立即生效。",
+                "Switch the display language for the app, floating HUD, and system tray menu immediately."
+              )}
+            >
+              <SettingRow
+                bordered={false}
+                title={tr("显示语言", "Display Language")}
+                description={
+                  languagePref === "auto"
+                    ? tf("当前跟随系统语言（{lang}）。", "Following your system language ({lang}).", {
+                        lang: locale === "en" ? "English" : "简体中文",
+                      })
+                    : tr(
+                        "已手动固定显示语言，随时可切回跟随系统。",
+                        "Language is pinned manually — switch back to Follow System anytime."
+                      )
+                }
+                control={
+                  <SegmentedControl<LanguagePref>
+                    compact
+                    ariaLabel={tr("界面语言", "Display language")}
+                    value={languagePref}
+                    options={[
+                      { value: "auto", label: tr("跟随系统", "System") },
+                      { value: "zh-CN", label: "简体中文" },
+                      { value: "en", label: "English" },
+                    ]}
+                    onChange={(v) => void handleLanguageChange(v)}
+                  />
+                }
+              />
+            </SettingCard>
+
             {(isWin || btDongles.length > 0 || keyTopUp?.supported) && (
               <SettingCard
-                title={isWin ? "接收器与连接模式" : "遥控器连接"}
+                title={isWin ? tr("接收器与连接模式", "Receiver & Connection") : tr("遥控器连接", "Remote Connections")}
                 caption={
                   isWin
-                    ? "USB 接收器需要由 App 接管才能读到全部按键和麦克风。安装时插着会自动接管；后插入的在这里开启，卸载时自动还原。"
-                    : "蓝牙遥控器的补键组件和外接蓝牙棒在这里；按键防冲突自动生效。"
+                    ? tr(
+                        "USB 接收器需要由 App 接管才能读到全部按键和麦克风。安装时插着会自动接管；后插入的在这里开启，卸载时自动还原。",
+                        "USB receivers need app takeover to expose every button and the mic. Receivers plugged in during install are taken over automatically; toggle newly plugged ones here (auto-reverts on uninstall)."
+                      )
+                    : tr(
+                        "蓝牙遥控器的补键组件和外接蓝牙棒在这里；按键防冲突自动生效。",
+                        "Manage the Bluetooth Key Top-Up helper and external Bluetooth dongles here; key conflict prevention is automatic."
+                      )
                 }
                 badge={
                   isWin ? (
                     <StatusPill tone={receiverTakenOver ? "ok" : "accent"}>
-                      {receiverTakenOver ? "已接管" : "未接管"}
+                      {receiverTakenOver ? tr("已接管", "Taken Over") : tr("未接管", "Shared")}
                     </StatusPill>
                   ) : undefined
                 }
@@ -3051,13 +3790,13 @@ export default function App() {
                         {usbDetectedDevices.length > 1 && (
                           <select
                             className="rh-select is-sm"
-                            aria-label="选择目标 USB 接收器实例"
+                            aria-label={tr("选择目标 USB 接收器实例", "Choose target USB receiver")}
                             value={effectiveTakeoverDevice?.id ?? ""}
                             onChange={(e) => setSelectedTakeoverDevId(e.target.value)}
                           >
                             {usbDetectedDevices.map((d) => (
                               <option key={d.id} value={d.id}>
-                                {d.name}
+                                {localizeDeviceName(d.name)}
                               </option>
                             ))}
                           </select>
@@ -3065,16 +3804,22 @@ export default function App() {
                         <SegmentedControl
                           compact
                           disabled={exclusiveBusy}
-                          ariaLabel="接收器读取模式"
+                          ariaLabel={tr("接收器读取模式", "Receiver access mode")}
                           value={receiverTakenOver ? "exclusive" : "shared"}
                           options={[
-                            { value: "shared", label: "不接管" },
-                            { value: "exclusive", label: "接管" },
+                            { value: "shared", label: tr("不接管", "System") },
+                            { value: "exclusive", label: tr("接管", "Take Over") },
                           ]}
                           onChange={async (mode) => {
                             const target = resolveActiveTakeoverTarget();
                             if (!target) {
-                              tell("未检测到可切换的 USB 接收器，请先插入遥控器接收器或先添加对应遥控器。", true);
+                              tell(
+                                tr(
+                                  "未检测到可切换的 USB 接收器，请先插入遥控器接收器或先添加对应遥控器。",
+                                  "No switchable USB receiver detected — plug in your receiver or add the remote first."
+                                ),
+                                true
+                              );
                               return;
                             }
                             setExclusiveBusy(true);
@@ -3085,10 +3830,10 @@ export default function App() {
                                 target.product,
                                 target.instanceId
                               );
-                              tell(msg);
+                              tell(localizeBackendMessage(msg));
                               await refresh();
                             } catch (err) {
-                              tell(String(err), true);
+                              tell(localizeBackendMessage(String(err)), true);
                             } finally {
                               setExclusiveBusy(false);
                             }
@@ -3102,21 +3847,35 @@ export default function App() {
                 {btDongles.length > 0 && effectiveBtDongle && (
                   <SettingRow
                     bordered={isWin}
-                    title="外接蓝牙接收棒"
+                    title={tr("外接蓝牙接收棒", "External USB Bluetooth Dongle")}
                     description={
                       (isWin
-                        ? `已检测到 ${btDongles.length} 个外接蓝牙棒（${effectiveBtDongle.label}）：${
-                            effectiveBtDongle.mode ? DONGLE_MODE_COPY[effectiveBtDongle.mode].text : "可以直接扫描"
-                          }。直连后可在「添加遥控器」里直接连蓝牙遥控器（包括带麦克风的），随时可以恢复原蓝牙驱动。`
-                        : `已检测到 ${btDongles.length} 个外接蓝牙棒，可在「添加遥控器」中直接扫描配对蓝牙遥控器。`) +
-                      (dongleNote ? ` 【${dongleNote.isError ? "切换失败：" : ""}${dongleNote.text}】` : "")
+                        ? tf(
+                            "已检测到 {n} 个外接蓝牙棒（{label}）：{status}。直连后可在「添加遥控器」里直接连蓝牙遥控器（包括带麦克风的），随时可以恢复原蓝牙驱动。",
+                            'Detected {n} external Bluetooth dongle(s) ({label}): {status}. In Direct mode you can pair Bluetooth remotes (including mics) in "Add Remote", and restore the stock driver anytime.',
+                            {
+                              n: btDongles.length,
+                              label: localizeDeviceName(effectiveBtDongle.label),
+                              status: effectiveBtDongle.mode
+                                ? DONGLE_MODE_COPY[effectiveBtDongle.mode].text
+                                : tr("可以直接扫描", "ready to scan"),
+                            }
+                          )
+                        : tf(
+                            "已检测到 {n} 个外接蓝牙棒，可在「添加遥控器」中直接扫描配对蓝牙遥控器。",
+                            'Detected {n} external Bluetooth dongle(s) — scan and pair remotes in "Add Remote".',
+                            { n: btDongles.length }
+                          )) +
+                      (dongleNote
+                        ? ` [${dongleNote.isError ? tr("切换失败：", "Switch failed: ") : ""}${dongleNote.text}]`
+                        : "")
                     }
                     control={
                       <div style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                         {isWin && btDongles.length > 1 && (
                           <select
                             className="rh-select is-sm"
-                            aria-label="选择目标外接蓝牙棒"
+                            aria-label={tr("选择目标外接蓝牙棒", "Choose external Bluetooth dongle")}
                             value={
                               selectedBtDongleKey ||
                               btDongleKey(effectiveBtDongle, Math.max(0, btDongles.indexOf(effectiveBtDongle)))
@@ -3125,7 +3884,7 @@ export default function App() {
                           >
                             {btDongles.map((d, idx) => (
                               <option key={btDongleKey(d, idx)} value={btDongleKey(d, idx)}>
-                                {d.label}
+                                {localizeDeviceName(d.label)}
                               </option>
                             ))}
                           </select>
@@ -3142,24 +3901,30 @@ export default function App() {
                                   setExclusiveBusy(true);
                                   setDongleNote(null);
                                   try {
-                                    const msg = await triggerExclusiveTakeover(
-                                      true,
-                                      d.vendor,
-                                      d.product,
-                                      d.instance_id ?? null
+                                    const msg = localizeBackendMessage(
+                                      await triggerExclusiveTakeover(
+                                        true,
+                                        d.vendor,
+                                        d.product,
+                                        d.instance_id ?? null
+                                      )
                                     );
                                     tell(msg);
-                                    setDongleNote({ text: msg || "已切换为直连", isError: false });
+                                    setDongleNote({
+                                      text: msg || tr("已切换为直连", "Switched to Direct mode"),
+                                      isError: false,
+                                    });
                                     await refresh();
                                   } catch (err) {
-                                    tell(String(err), true);
-                                    setDongleNote({ text: String(err), isError: true });
+                                    const msg = localizeBackendMessage(String(err));
+                                    tell(msg, true);
+                                    setDongleNote({ text: msg, isError: true });
                                   } finally {
                                     setExclusiveBusy(false);
                                   }
                                 }}
                               >
-                                切换蓝牙棒为直连
+                                {tr("切换蓝牙棒为直连", "Switch Dongle to Direct")}
                               </button>
                             )}
                             {!dongleNeedsSwitch(effectiveBtDongle.mode) && (
@@ -3172,24 +3937,30 @@ export default function App() {
                                   setExclusiveBusy(true);
                                   try {
                                     setDongleNote(null);
-                                    const msg = await triggerExclusiveTakeover(
-                                      false,
-                                      d.vendor,
-                                      d.product,
-                                      d.instance_id ?? null
+                                    const msg = localizeBackendMessage(
+                                      await triggerExclusiveTakeover(
+                                        false,
+                                        d.vendor,
+                                        d.product,
+                                        d.instance_id ?? null
+                                      )
                                     );
                                     tell(msg);
-                                    setDongleNote({ text: msg || "已恢复原蓝牙驱动", isError: false });
+                                    setDongleNote({
+                                      text: msg || tr("已恢复原蓝牙驱动", "Restored stock Bluetooth driver"),
+                                      isError: false,
+                                    });
                                     await refresh();
                                   } catch (err) {
-                                    tell(String(err), true);
-                                    setDongleNote({ text: String(err), isError: true });
+                                    const msg = localizeBackendMessage(String(err));
+                                    tell(msg, true);
+                                    setDongleNote({ text: msg, isError: true });
                                   } finally {
                                     setExclusiveBusy(false);
                                   }
                                 }}
                               >
-                                恢复原蓝牙驱动
+                                {tr("恢复原蓝牙驱动", "Restore Stock Driver")}
                               </button>
                             )}
                           </>
@@ -3203,7 +3974,9 @@ export default function App() {
                                 : "neutral"
                           }
                         >
-                          {effectiveBtDongle.mode ? DONGLE_MODE_COPY[effectiveBtDongle.mode].pill : "已发现"}
+                          {effectiveBtDongle.mode
+                            ? DONGLE_MODE_COPY[effectiveBtDongle.mode].pill
+                            : tr("已发现", "Detected")}
                         </StatusPill>
                       </div>
                     }
@@ -3212,13 +3985,22 @@ export default function App() {
 
                 {keyTopUp?.supported && (
                   <SettingRow
-                    title="补键组件"
+                    title={tr("补键组件", "Bluetooth Key Top-Up")}
                     description={
                       isMac
-                        ? "谷歌遥控器（含各种兼容款）等部分蓝牙遥控器，按键会被 macOS 丢掉，只有个别键有反应。装一次补键组件（系统描述文件，只打开蓝牙日志）就能补回，这台 Mac 上的遥控器共用；用不到可以不装，也可随时移除。"
-                        : "谷歌遥控器（含各种兼容款）等部分蓝牙遥控器，返回、音量等键会被 Windows 丢掉，有的连方向键也收不到、只剩语音键有反应。装一次补键组件（需要管理员授权的后台服务，只读取正在使用的遥控器）就能补回，这台电脑上的遥控器共用；用不到可以不装，也可随时移除。" +
+                        ? tr(
+                            "谷歌遥控器（含各种兼容款）等部分蓝牙遥控器，按键会被 macOS 丢掉，只有个别键有反应。装一次补键组件（系统描述文件，只打开蓝牙日志）就能补回，这台 Mac 上的遥控器共用；用不到可以不装，也可随时移除。",
+                            "Some Bluetooth remotes (such as Google TV remotes and clones) have keys dropped by macOS. Installing this helper profile once recovers the dropped keys for all remotes on this Mac; optional and removable anytime."
+                          )
+                        : tr(
+                            "谷歌遥控器（含各种兼容款）等部分蓝牙遥控器，返回、音量等键会被 Windows 丢掉，有的连方向键也收不到、只剩语音键有反应。装一次补键组件（需要管理员授权的后台服务，只读取正在使用的遥控器）就能补回，这台电脑上的遥控器共用；用不到可以不装，也可随时移除。",
+                            "Some Bluetooth remotes (such as Google TV remotes and clones) lose Back, Volume, or D-pad keys on Windows. Installing this background service once recovers them for all remotes on this PC; optional and removable anytime."
+                          ) +
                           (keyTopUp.installed && keyTopUp.restart_needed
-                            ? " 已装好，还差重启一次电脑才生效：请点「开始 → 电源 → 重启」（关机再开机不算）。"
+                            ? tr(
+                                " 已装好，还差重启一次电脑才生效：请点「开始 → 电源 → 重启」（关机再开机不算）。",
+                                ' Installed — reboot once to take effect via "Start → Power → Restart" (Shut Down does not reset the driver stack).'
+                              )
                             : "")
                     }
                     control={
@@ -3226,7 +4008,11 @@ export default function App() {
                         <StatusPill
                           tone={!keyTopUp.installed ? "neutral" : keyTopUp.restart_needed ? "accent" : "ok"}
                         >
-                          {!keyTopUp.installed ? "未安装" : keyTopUp.restart_needed ? "待重启" : "已生效"}
+                          {!keyTopUp.installed
+                            ? tr("未安装", "Not Installed")
+                            : keyTopUp.restart_needed
+                              ? tr("待重启", "Restart Needed")
+                              : tr("已生效", "Active")}
                         </StatusPill>
                         {!keyTopUp.installed && (
                           <button
@@ -3235,13 +4021,13 @@ export default function App() {
                             onClick={() =>
                               void installKeyTopUp()
                                 .then((h) => {
-                                  tell(h);
+                                  tell(localizeBackendMessage(h));
                                   void keyTopUpStatus().then(setKeyTopUp);
                                 })
-                                .catch((e) => tell(String(e), true))
+                                .catch((e) => tell(localizeBackendMessage(String(e)), true))
                             }
                           >
-                            一键安装
+                            {tr("一键安装", "Install")}
                           </button>
                         )}
                         {keyTopUp.installed && (
@@ -3251,13 +4037,13 @@ export default function App() {
                             onClick={() =>
                               void uninstallKeyTopUp()
                                 .then((h) => {
-                                  tell(h);
+                                  tell(localizeBackendMessage(h));
                                   void keyTopUpStatus().then(setKeyTopUp);
                                 })
-                                .catch((e) => tell(String(e), true))
+                                .catch((e) => tell(localizeBackendMessage(String(e)), true))
                             }
                           >
-                            移除
+                            {tr("移除", "Remove")}
                           </button>
                         )}
                         <button
@@ -3265,7 +4051,7 @@ export default function App() {
                           className="rh-btn is-sm is-quiet"
                           onClick={() => void keyTopUpStatus().then(setKeyTopUp)}
                         >
-                          重新检测
+                          {tr("重新检测", "Re-detect")}
                         </button>
                       </>
                     }
@@ -3280,21 +4066,29 @@ export default function App() {
                   <>
                     <SettingRow
                       bordered={false}
-                      title="辅助功能权限"
-                      description="用于替你执行快捷键、切换应用与输入文本。"
+                      title={tr("辅助功能权限", "Accessibility Permission")}
+                      description={tr(
+                        "用于替你执行快捷键、切换应用与输入文本。",
+                        "Required to trigger shortcuts, switch apps, and type text."
+                      )}
                       control={
                         <>
                           <StatusPill tone={permissions.accessibility_granted ? "ok" : "bad"}>
-                            {permissions.accessibility_granted ? "已授权" : "未授权"}
+                            {permissions.accessibility_granted
+                              ? tr("已授权", "Granted")
+                              : tr("未授权", "Not Granted")}
                           </StatusPill>
                           {!permissions.accessibility_granted && (
                             <button
                               type="button"
                               className="rh-btn is-sm"
-                              title="清除旧版本失效的辅助功能记录并重新添加当前版本"
+                              title={tr(
+                                "清除旧版本失效的辅助功能记录并重新添加当前版本",
+                                "Reset stale Accessibility entry from an older build and re-add this version"
+                              )}
                               onClick={() => void handleOpenPermission("reset_accessibility")}
                             >
-                              已勾选仍未生效？
+                              {tr("已勾选仍未生效？", "Enabled but not working?")}
                             </button>
                           )}
                           <button
@@ -3302,28 +4096,36 @@ export default function App() {
                             className="rh-btn is-sm"
                             onClick={() => void handleOpenPermission("accessibility")}
                           >
-                            前往授权
+                            {tr("前往授权", "Grant")}
                           </button>
                         </>
                       }
                     />
 
                     <SettingRow
-                      title="输入监控权限"
-                      description="用于读取通用 USB 与蓝牙遥控器的按键信号（授权后若系统提示重启请允许）。"
+                      title={tr("输入监控权限", "Input Monitoring Permission")}
+                      description={tr(
+                        "用于读取通用 USB 与蓝牙遥控器的按键信号（授权后若系统提示重启请允许）。",
+                        "Required to read button presses from standard USB and Bluetooth remotes (allow restart if prompted)."
+                      )}
                       control={
                         <>
                           <StatusPill tone={permissions.input_monitoring_granted ? "ok" : "bad"}>
-                            {permissions.input_monitoring_granted ? "已授权" : "未授权"}
+                            {permissions.input_monitoring_granted
+                              ? tr("已授权", "Granted")
+                              : tr("未授权", "Not Granted")}
                           </StatusPill>
                           {!permissions.input_monitoring_granted && (
                             <button
                               type="button"
                               className="rh-btn is-sm"
-                              title="清除旧版本失效的输入监控记录并重新添加当前版本"
+                              title={tr(
+                                "清除旧版本失效的输入监控记录并重新添加当前版本",
+                                "Reset stale Input Monitoring entry from an older build and re-add this version"
+                              )}
                               onClick={() => void handleOpenPermission("reset_input_monitoring")}
                             >
-                              已勾选仍未生效？
+                              {tr("已勾选仍未生效？", "Enabled but not working?")}
                             </button>
                           )}
                           <button
@@ -3331,15 +4133,18 @@ export default function App() {
                             className="rh-btn is-sm"
                             onClick={() => void handleOpenPermission("input_monitoring")}
                           >
-                            前往授权
+                            {tr("前往授权", "Grant")}
                           </button>
                           <button
                             type="button"
                             className="rh-btn is-sm is-quiet"
-                            title="在访达中定位当前运行的 10RemoteHub，便于手动拖入系统设置"
+                            title={tr(
+                              "在访达中定位当前运行的 10RemoteHub，便于手动拖入系统设置",
+                              "Reveal the running 10RemoteHub app in Finder so you can drag it into System Settings"
+                            )}
                             onClick={() => void handleOpenPermission("reveal_app")}
                           >
-                            在访达中显示
+                            {tr("在访达中显示", "Reveal in Finder")}
                           </button>
                         </>
                       }
@@ -3349,11 +4154,20 @@ export default function App() {
               </SettingCard>
             )}
 
-            <SettingCard title="启动与默认行为" caption="控制登录自启、语音状态浮窗、前台自动切层与上手引导，修改后立即生效。">
+            <SettingCard
+              title={tr("启动与默认行为", "Startup & Behavior")}
+              caption={tr(
+                "控制登录自启、语音状态浮窗、前台自动切层与上手引导，修改后立即生效。",
+                "Control launch at login, floating overlays, automatic app layers, and setup guide — applies immediately."
+              )}
+            >
               <SettingRow
                 bordered={false}
-                title="快速上手引导与按键实测"
-                description="随时重新打开分步上手向导，检查本机准备状态并实测遥控器按键通路。"
+                title={tr("快速上手引导与按键实测", "Quick Setup Guide & Key Test")}
+                description={tr(
+                  "随时重新打开分步上手向导，检查本机准备状态并实测遥控器按键通路。",
+                  "Reopen the step-by-step setup guide anytime to check prerequisites and verify remote key input."
+                )}
                 control={
                   <button
                     type="button"
@@ -3363,7 +4177,7 @@ export default function App() {
                       setOnboardingOpen(true);
                     }}
                   >
-                    打开上手引导
+                    {tr("打开上手引导", "Open Setup Guide")}
                   </button>
                 }
               />
@@ -3379,10 +4193,14 @@ export default function App() {
                       setAutostartState(checked);
                       try {
                         await setAutostart(checked);
-                        tell(checked ? "已开启登录后自动启动" : "已关闭登录后自动启动");
+                        tell(
+                          checked
+                            ? tr("已开启登录后自动启动", "Launch at login enabled")
+                            : tr("已关闭登录后自动启动", "Launch at login disabled")
+                        );
                       } catch (err) {
                         setAutostartState(!checked);
-                        tell(String(err), true);
+                        tell(localizeBackendMessage(String(err)), true);
                       }
                     }}
                   />
@@ -3393,7 +4211,10 @@ export default function App() {
                 title={SETTINGS_COPY.voiceHudTitle}
                 description={
                   configLoadError
-                    ? "当前配置文件处于损坏只读保护状态，请先备份恢复原配置后再修改界面设置。"
+                    ? tr(
+                        "当前配置文件处于损坏只读保护状态，请先备份恢复原配置后再修改界面设置。",
+                        "Config is in read-only recovery mode — back up and reset before changing UI settings."
+                      )
                     : SETTINGS_COPY.voiceHudDesc
                 }
                 control={
@@ -3412,9 +4233,18 @@ export default function App() {
                               }
                             : prev
                         );
-                        tell(checked ? "已开启语音输入状态浮窗" : "已关闭语音输入状态浮窗");
+                        tell(
+                          checked
+                            ? tr("已开启语音输入状态浮窗", "Voice status floating HUD enabled")
+                            : tr("已关闭语音输入状态浮窗", "Voice status floating HUD disabled")
+                        );
                       } catch (err) {
-                        tell(`保存失败：${String(err)}`, true);
+                        tell(
+                          tf("保存失败：{err}", "Save failed: {err}", {
+                            err: localizeBackendMessage(String(err)),
+                          }),
+                          true
+                        );
                       }
                     }}
                   />
@@ -3422,17 +4252,20 @@ export default function App() {
               />
 
               <SettingRow
-                title="九键浮层位置"
-                description="默认显示在正在输入的光标下方；读不到输入框时放到所选角落。"
+                title={tr("九键浮层位置", "T9 Overlay Position")}
+                description={tr(
+                  "默认显示在正在输入的光标下方；读不到输入框时放到所选角落。",
+                  "Appears below the active text caret by default; falls back to the selected corner when caret position is unavailable."
+                )}
                 control={
                   <div style={{ display: "inline-flex", gap: 6 }}>
                     <select
                       className="rh-select is-sm"
-                      aria-label="九键浮层位置"
+                      aria-label={tr("九键浮层位置", "T9 overlay position")}
                       value={String(overlayPref("nine_position", "input"))}
                       onChange={(e) => void updateOverlayPref("nine_position", e.target.value)}
                     >
-                      {OVERLAY_POSITIONS.map(([v, label]) => (
+                      {getOverlayPositions().map(([v, label]) => (
                         <option key={v} value={v}>
                           {label}
                         </option>
@@ -3440,13 +4273,13 @@ export default function App() {
                     </select>
                     <select
                       className="rh-select is-sm"
-                      aria-label="九键浮层备用角落"
+                      aria-label={tr("九键浮层备用角落", "T9 fallback corner")}
                       value={String(overlayPref("nine_fallback", "bottom_right"))}
                       onChange={(e) => void updateOverlayPref("nine_fallback", e.target.value)}
                     >
-                      {OVERLAY_POSITIONS.slice(1).map(([v, label]) => (
+                      {getOverlayPositions().slice(1).map(([v, label]) => (
                         <option key={v} value={v}>
-                          备用：{label}
+                          {tf("备用：{label}", "Fallback: {label}", { label })}
                         </option>
                       ))}
                     </select>
@@ -3455,28 +4288,34 @@ export default function App() {
               />
 
               <SettingRow
-                title="精简候选条"
-                description="九键浮层只显示一行候选字，占用更少屏幕。"
+                title={tr("精简候选条", "Compact Candidate Bar")}
+                description={tr(
+                  "九键浮层只显示一行候选字，占用更少屏幕。",
+                  "Show a single compact row of candidates in the T9 overlay."
+                )}
                 control={
                   <ToggleSwitch
                     checked={overlayPref("nine_compact", false) === true}
-                    ariaLabel="精简候选条"
+                    ariaLabel={tr("精简候选条", "Compact candidate bar")}
                     onChange={(checked) => void updateOverlayPref("nine_compact", checked)}
                   />
                 }
               />
 
               <SettingRow
-                title="语音浮层位置"
-                description="录音状态默认固定在屏幕右上角。"
+                title={tr("语音浮层位置", "Voice HUD Position")}
+                description={tr(
+                  "录音状态默认固定在屏幕右上角。",
+                  "Recording status pill is pinned to the top-right corner by default."
+                )}
                 control={
                   <select
                     className="rh-select is-sm"
-                    aria-label="语音浮层位置"
+                    aria-label={tr("语音浮层位置", "Voice HUD position")}
                     value={String(overlayPref("voice_position", "top_right"))}
                     onChange={(e) => void updateOverlayPref("voice_position", e.target.value)}
                   >
-                    {OVERLAY_POSITIONS.map(([v, label]) => (
+                    {getOverlayPositions().map(([v, label]) => (
                       <option key={v} value={v}>
                         {label}
                       </option>
@@ -3486,8 +4325,11 @@ export default function App() {
               />
 
               <SettingRow
-                title="浮层底板不透明度"
-                description="九键、语音等浮层的底板透明程度（65%–100%）。"
+                title={tr("浮层底板不透明度", "Overlay Opacity")}
+                description={tr(
+                  "九键、语音等浮层的底板透明程度（65%–100%）。",
+                  "Background opacity for T9, voice, and grid floating overlays (65%–100%)."
+                )}
                 control={
                   <div style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
                     <input
@@ -3495,7 +4337,7 @@ export default function App() {
                       min={65}
                       max={100}
                       step={1}
-                      aria-label="浮层底板不透明度"
+                      aria-label={tr("浮层底板不透明度", "Overlay opacity")}
                       defaultValue={Number(overlayPref("opacity", 88))}
                       key={String(overlayPref("opacity", 88))}
                       onPointerUp={(e) => void updateOverlayPref("opacity", Number(e.currentTarget.value))}
@@ -3544,13 +4386,22 @@ export default function App() {
             >
               <SettingRow
                 bordered={false}
-                title={`当前版本：10RemoteHub ${updateSettings?.current_version ?? "1.0.0"}`}
+                title={tf("当前版本：10RemoteHub {ver}", "Current Version: 10RemoteHub {ver}", {
+                  ver: updateSettings?.current_version ?? "1.0.0",
+                })}
                 description={
                   updateCheck?.available && updateCheck.release
-                    ? `发现新版本 v${updateCheck.release.version}，点击右侧即可自动备份原配置并下载升级。`
+                    ? tf(
+                        "发现新版本 v{ver}，点击右侧即可自动备份原配置并下载升级。",
+                        "New version v{ver} is available — click to back up your config and upgrade.",
+                        { ver: updateCheck.release.version }
+                      )
                     : updateCheck
-                      ? "已是最新版本。"
-                      : "检查官方发布页或自定义更新源是否有新版本。"
+                      ? tr("已是最新版本。", "You're already on the latest version.")
+                      : tr(
+                          "检查官方发布页或自定义更新源是否有新版本。",
+                          "Check GitHub Releases or your custom update feed for new versions."
+                        )
                 }
                 control={
                   <>
@@ -3560,7 +4411,7 @@ export default function App() {
                         className="rh-btn is-sm is-primary"
                         onClick={() => setUpdateModalOpen(true)}
                       >
-                        下载并升级
+                        {tr("下载并升级", "Download & Upgrade")}
                       </button>
                     )}
                     <button
@@ -3569,7 +4420,7 @@ export default function App() {
                       disabled={updateChecking}
                       onClick={() => void handleCheckForUpdate(true)}
                     >
-                      {updateChecking ? "正在检查…" : SETTINGS_COPY.updateCheckButton}
+                      {updateChecking ? tr("正在检查…", "Checking…") : SETTINGS_COPY.updateCheckButton}
                     </button>
                   </>
                 }
@@ -3579,7 +4430,10 @@ export default function App() {
                 title={SETTINGS_COPY.updateAutoCheckTitle}
                 description={
                   configLoadError
-                    ? "当前配置文件处于损坏只读保护状态，请先备份恢复原配置后再修改更新设置。"
+                    ? tr(
+                        "当前配置文件处于损坏只读保护状态，请先备份恢复原配置后再修改更新设置。",
+                        "Config is in read-only recovery mode — back up and reset before changing update settings."
+                      )
                     : SETTINGS_COPY.updateAutoCheckDesc
                 }
                 control={
@@ -3591,9 +4445,18 @@ export default function App() {
                       try {
                         const updated = await setUpdateSettings({ autoCheck: checked });
                         setUpdateSettingsState(updated);
-                        tell(checked ? "已开启启动时自动检查更新" : "已关闭启动时自动检查更新");
+                        tell(
+                          checked
+                            ? tr("已开启启动时自动检查更新", "Automatic update checks enabled")
+                            : tr("已关闭启动时自动检查更新", "Automatic update checks disabled")
+                        );
                       } catch (err) {
-                        tell(`保存失败：${String(err)}`, true);
+                        tell(
+                          tf("保存失败：{err}", "Save failed: {err}", {
+                            err: localizeBackendMessage(String(err)),
+                          }),
+                          true
+                        );
                       }
                     }}
                   />
@@ -3601,13 +4464,16 @@ export default function App() {
               />
 
               <Disclosure
-                label="更新源与升级前自动备份"
+                label={tr("更新源与升级前自动备份", "Update Source & Pre-Upgrade Backups")}
                 open={updateSourceOpen}
                 onToggle={() => setUpdateSourceOpen((v) => !v)}
               >
                 <div className="rh-field-stack">
                   <label className="rh-field-label" htmlFor="rh-update-feed">
-                    自定义更新源地址（HTTPS，留空使用官方发布页）
+                    {tr(
+                      "自定义更新源地址（HTTPS，留空使用官方发布页）",
+                      "Custom Update Feed URL (HTTPS; leave blank for official GitHub Releases)"
+                    )}
                   </label>
                   <div style={{ display: "flex", gap: 8 }}>
                     <input
@@ -3633,15 +4499,20 @@ export default function App() {
                           setUpdateFeedDraft(updated.feed_url);
                           tell(
                             updated.feed_url
-                              ? "已保存自定义更新源地址"
-                              : "已恢复默认官方更新源"
+                              ? tr("已保存自定义更新源地址", "Saved custom update feed URL")
+                              : tr("已恢复默认官方更新源", "Restored official update source")
                           );
                         } catch (err) {
-                          tell(`保存失败：${String(err)}`, true);
+                          tell(
+                            tf("保存失败：{err}", "Save failed: {err}", {
+                              err: localizeBackendMessage(String(err)),
+                            }),
+                            true
+                          );
                         }
                       }}
                     >
-                      保存地址
+                      {tr("保存地址", "Save URL")}
                     </button>
                     {updateSettings?.feed_url && (
                       <button
@@ -3656,13 +4527,18 @@ export default function App() {
                             });
                             setUpdateSettingsState(updated);
                             setUpdateFeedDraft("");
-                            tell("已恢复默认官方更新源");
+                            tell(tr("已恢复默认官方更新源", "Restored official update source"));
                           } catch (err) {
-                            tell(`恢复失败：${String(err)}`, true);
+                            tell(
+                              tf("恢复失败：{err}", "Restore failed: {err}", {
+                                err: localizeBackendMessage(String(err)),
+                              }),
+                              true
+                            );
                           }
                         }}
                       >
-                        恢复默认
+                        {tr("恢复默认", "Reset")}
                       </button>
                     )}
                   </div>
@@ -3670,14 +4546,17 @@ export default function App() {
 
                 <div className="rh-field-inline">
                   <span className="rh-card-caption">
-                    升级前自动备份保存位置（保留最近 10 份）
+                    {tr(
+                      "升级前自动备份保存位置（保留最近 10 份）",
+                      "Pre-upgrade automatic backups folder (keeps the latest 10)"
+                    )}
                   </span>
                   <button
                     type="button"
                     className="rh-link-btn"
                     onClick={() => void openBackupsFolder()}
                   >
-                    打开备份目录
+                    {tr("打开备份目录", "Open Backups Folder")}
                   </button>
                 </div>
               </Disclosure>
@@ -3686,8 +4565,11 @@ export default function App() {
             <SettingCard title={SETTINGS_COPY.backupTitle} caption={SETTINGS_COPY.backupCaption}>
               <SettingRow
                 bordered={false}
-                title="导出完整配置备份"
-                description="保存全部遥控器的设置、照片、语音配置以及每颗按键的原始报文，升级前建议留一份。"
+                title={tr("导出完整配置备份", "Export Full Backup")}
+                description={tr(
+                  "保存全部遥控器的设置、照片、语音配置以及每颗按键的原始报文，升级前建议留一份。",
+                  "Save all remotes, photos, voice settings, and raw key packets into a single JSON file."
+                )}
                 control={
                   <button
                     type="button"
@@ -3700,8 +4582,11 @@ export default function App() {
                 }
               />
               <SettingRow
-                title="导入备份恢复配置"
-                description="支持完整备份文件、旧版配置文件或单方案导出文件；重装或清空后也可直接恢复。"
+                title={tr("导入备份恢复配置", "Import & Restore Backup")}
+                description={tr(
+                  "支持完整备份文件、旧版配置文件或单方案导出文件；重装或清空后也可直接恢复。",
+                  "Supports full backups, legacy configs, and single profiles — restore cleanly after reinstalling."
+                )}
                 control={
                   <button
                     type="button"
@@ -3717,8 +4602,11 @@ export default function App() {
             <SettingCard title={SETTINGS_COPY.diagnosticsTitle} caption={SETTINGS_COPY.diagnosticsHint}>
               <SettingRow
                 bordered={false}
-                title="一键复制脱敏诊断"
-                description="遇到设备识别或语音异常时，复制诊断信息发给 AI 即可快速定位。"
+                title={tr("一键复制脱敏诊断", "Copy Sanitized Diagnostics")}
+                description={tr(
+                  "遇到设备识别或语音异常时，复制诊断信息发给 AI 即可快速定位。",
+                  "Copy a sanitized hardware/runtime report to paste into an AI assistant for quick troubleshooting."
+                )}
                 control={
                   <button
                     type="button"
@@ -3731,8 +4619,11 @@ export default function App() {
               />
 
               <SettingRow
-                title="诊断日志"
-                description="出问题时导出一份日志发给开发者：诊断状态和各日志的末尾，不含录音、输入或识别出的文字。"
+                title={tr("诊断日志", "Diagnostic Logs")}
+                description={tr(
+                  "出问题时导出一份日志发给开发者：诊断状态和各日志的末尾，不含录音、输入或识别出的文字。",
+                  "Export a diagnostic log file for developers (status + recent log tails; never contains audio or typed text)."
+                )}
                 control={
                   <>
                     <button
@@ -3740,27 +4631,29 @@ export default function App() {
                       className="rh-btn is-sm"
                       onClick={() =>
                         void exportLogs()
-                          .then((path) => tell(`日志已保存到桌面：${path}`))
-                          .catch((e) => tell(String(e), true))
+                          .then((path) =>
+                            tell(tf("日志已保存到桌面：{path}", "Logs saved to Desktop: {path}", { path }))
+                          )
+                          .catch((e) => tell(localizeBackendMessage(String(e)), true))
                       }
                     >
-                      导出日志
+                      {tr("导出日志", "Export Logs")}
                     </button>
                     <button type="button" className="rh-btn is-sm is-quiet" onClick={() => void openLogsDir()}>
-                      打开日志位置
+                      {tr("打开日志位置", "Open Logs Folder")}
                     </button>
                   </>
                 }
               />
 
               <Disclosure
-                label="查看底层连接详情"
+                label={tr("查看底层连接详情", "Inspect Low-Level Connection Details")}
                 open={techOpen}
                 onToggle={() => setTechOpen((v) => !v)}
               >
                 {status && (
                   <div className="rh-field-inline">
-                    <span className="rh-card-caption">当前信号来源</span>
+                    <span className="rh-card-caption">{tr("当前信号来源", "Active Signal Source")}</span>
                     <code className="rh-mono">{status.source_id}</code>
                   </div>
                 )}
@@ -3788,11 +4681,11 @@ export default function App() {
           aria-live="polite"
         >
           <span className="rh-feedback-msg">
-            {feedback.text === STATUS_COPY.mappingIdleHint && tab !== "mapping" ? "" : feedback.text}
+            {feedback.text || (tab === "mapping" ? STATUS_COPY.mappingIdleHint : "")}
           </span>
           {undoSnapshot && (
             <button type="button" className="rh-link-btn" onClick={() => void handleUndo()}>
-              撤销上一步
+              {tr("撤销上一步", "Undo")}
             </button>
           )}
         </footer>

@@ -35,9 +35,12 @@ pub fn win_vk_code(name: &str) -> Option<(u16, bool /* extended */)> {
         "backspace" => (0x08, false),
         "tab" => (0x09, false),
         "enter" => (0x0D, false),
+        "num_enter" => (0x0D, true),
         "shift" => (0x10, false),
         "ctrl" => (0x11, false),
         "alt" => (0x12, false),
+        "pause" => (0x13, false),
+        "caps_lock" => (0x14, false),
         "rshift" => (0xA1, false), // VK_RSHIFT
         "rctrl" => (0xA3, true),   // VK_RCONTROL
         "ralt" => (0xA5, true),    // VK_RMENU
@@ -57,6 +60,23 @@ pub fn win_vk_code(name: &str) -> Option<(u16, bool /* extended */)> {
         "delete" => (0x2E, true),
         "cmd" => (0x5B, true), // VK_LWIN
         "menu" => (0x5D, true),
+        "num_0" => (0x60, false),
+        "num_1" => (0x61, false),
+        "num_2" => (0x62, false),
+        "num_3" => (0x63, false),
+        "num_4" => (0x64, false),
+        "num_5" => (0x65, false),
+        "num_6" => (0x66, false),
+        "num_7" => (0x67, false),
+        "num_8" => (0x68, false),
+        "num_9" => (0x69, false),
+        "num_mul" => (0x6A, false),
+        "num_add" => (0x6B, false),
+        "num_sub" => (0x6D, false),
+        "num_dec" => (0x6E, false),
+        "num_div" => (0x6F, true),
+        "num_lock" => (0x90, true),
+        "scroll_lock" => (0x91, false),
         _ => return None,
     };
     Some(pair)
@@ -72,6 +92,27 @@ pub fn win_media_vk(op: &str) -> Option<u16> {
         "play_pause" => Some(0xB3),
         _ => None,
     }
+}
+
+/// Given an ordered batch of `(key, is_down)` events where `SendInput` only injected the first
+/// `sent` items (`sent < batch.len()`), compute every key that was pressed without a matching
+/// release, in reverse press order, so callers can issue best-effort key-up events and prevent
+/// stuck modifiers.
+pub fn keys_needing_release_after_partial_send<T: Copy + PartialEq>(
+    batch: &[(T, bool)],
+    sent: usize,
+) -> Vec<T> {
+    let accepted = sent.min(batch.len());
+    let mut pressed: Vec<T> = Vec::new();
+    for &(key, is_down) in &batch[..accepted] {
+        if is_down {
+            pressed.push(key);
+        } else if let Some(pos) = pressed.iter().rposition(|k| *k == key) {
+            pressed.remove(pos);
+        }
+    }
+    pressed.reverse();
+    pressed
 }
 
 #[cfg(target_os = "windows")]
@@ -95,15 +136,46 @@ mod native {
         SendInput,
     };
 
-    fn send_inputs(inputs: &[INPUT]) -> Result<(), String> {
+    fn send_inputs_checked(inputs: &[INPUT]) -> Result<(), (usize, String)> {
         if inputs.is_empty() {
             return Ok(());
         }
-        let sent = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32) };
+        let sent =
+            unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32) };
         if sent == 0 {
-            return Err("无法发送按键（可能目标窗口具有更高权限，请以管理员身份运行或切换窗口）".to_string());
+            return Err((
+                0,
+                "无法发送按键（可能目标窗口具有更高权限，请以管理员身份运行或切换窗口）"
+                    .to_string(),
+            ));
+        }
+        if (sent as usize) < inputs.len() {
+            return Err((
+                sent as usize,
+                format!(
+                    "组合键仅部分注入（{sent}/{}），已尝试释放已按下按键",
+                    inputs.len()
+                ),
+            ));
         }
         Ok(())
+    }
+
+    fn send_inputs(inputs: &[INPUT]) -> Result<(), String> {
+        send_inputs_checked(inputs).map_err(|(_, msg)| msg)
+    }
+
+    fn best_effort_release_keys(keys: &[(u16, bool)]) {
+        if keys.is_empty() {
+            return;
+        }
+        let ups: Vec<INPUT> = keys
+            .iter()
+            .map(|&(vk, ext)| key_input(vk, ext, false))
+            .collect();
+        unsafe {
+            SendInput(ups.len() as u32, ups.as_ptr(), size_of::<INPUT>() as i32);
+        }
     }
 
     fn key_input(vk: u16, extended: bool, down: bool) -> INPUT {
@@ -132,6 +204,7 @@ mod native {
 
     pub fn send_keys(keys: &[String], down: bool) -> Result<(), String> {
         let mut batch = Vec::with_capacity(keys.len());
+        let mut tracked: Vec<((u16, bool), bool)> = Vec::with_capacity(keys.len());
         let ordered: Vec<&String> = if down {
             keys.iter().collect()
         } else {
@@ -141,8 +214,15 @@ mod native {
         for k in ordered {
             let (vk, ext) = win_vk_code(k).ok_or_else(|| format!("Windows 不支持此按键：{k}"))?;
             batch.push(key_input(vk, ext, down));
+            tracked.push(((vk, ext), down));
         }
-        send_inputs(&batch)?;
+        if let Err((sent, msg)) = send_inputs_checked(&batch) {
+            if down && sent > 0 {
+                let to_release = keys_needing_release_after_partial_send(&tracked, sent);
+                best_effort_release_keys(&to_release);
+            }
+            return Err(msg);
+        }
         if touches_alt {
             ALT_HELD.store(down, Ordering::SeqCst);
             if down {
@@ -173,23 +253,41 @@ mod native {
                 .iter()
                 .map(|&(vk, ext)| key_input(vk, ext, true))
                 .collect();
+            let tracked_downs: Vec<((u16, bool), bool)> =
+                parsed.iter().map(|&k| (k, true)).collect();
             let ups: Vec<INPUT> = parsed
                 .iter()
                 .rev()
                 .map(|&(vk, ext)| key_input(vk, ext, false))
                 .collect();
-            send_inputs(&downs)?;
+            if let Err((sent, msg)) = send_inputs_checked(&downs) {
+                if sent > 0 {
+                    let to_release = keys_needing_release_after_partial_send(&tracked_downs, sent);
+                    best_effort_release_keys(&to_release);
+                }
+                return Err(msg);
+            }
             std::thread::sleep(Duration::from_millis(25));
             return send_inputs(&ups);
         }
         let mut batch = Vec::with_capacity(keys.len() * 2);
+        let mut tracked: Vec<((u16, bool), bool)> = Vec::with_capacity(keys.len() * 2);
         for &(vk, ext) in &parsed {
             batch.push(key_input(vk, ext, true));
+            tracked.push(((vk, ext), true));
         }
         for &(vk, ext) in parsed.iter().rev() {
             batch.push(key_input(vk, ext, false));
+            tracked.push(((vk, ext), false));
         }
-        send_inputs(&batch)
+        if let Err((sent, msg)) = send_inputs_checked(&batch) {
+            if sent > 0 {
+                let to_release = keys_needing_release_after_partial_send(&tracked, sent);
+                best_effort_release_keys(&to_release);
+            }
+            return Err(msg);
+        }
+        Ok(())
     }
 
     pub fn send_media(op: &str) -> Result<(), String> {
@@ -454,5 +552,30 @@ pub fn win_type_text(text: &str, enter: bool) -> Result<(), String> {
     {
         let _ = (text, enter);
         Err("仅支持 Windows".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_send_computes_unreleased_keys_in_reverse_order() {
+        // send_keys([ctrl, shift, c], down=true) where only ctrl & shift got injected
+        let down_batch = [("ctrl", true), ("shift", true), ("c", true)];
+        assert_eq!(
+            keys_needing_release_after_partial_send(&down_batch, 2),
+            vec!["shift", "ctrl"]
+        );
+        assert!(keys_needing_release_after_partial_send(&down_batch, 0).is_empty());
+
+        // tap_keys([ctrl, c]) batch where ctrl_down, c_down, c_up sent, but ctrl_up was dropped
+        let tap_batch = [("ctrl", true), ("c", true), ("c", false), ("ctrl", false)];
+        assert_eq!(
+            keys_needing_release_after_partial_send(&tap_batch, 3),
+            vec!["ctrl"]
+        );
+        // Full batch sent -> nothing left held
+        assert!(keys_needing_release_after_partial_send(&tap_batch, 4).is_empty());
     }
 }

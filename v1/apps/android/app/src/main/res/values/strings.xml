@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">用于接收你配对的遥控器按键，并按你在 10RemoteHub 里设好的映射执行滑屏、返回、播放暂停等操作。仅响应遥控器按键，不收集屏幕隐私内容。</string>
+</resources>

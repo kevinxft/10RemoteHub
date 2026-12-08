@@ -29,6 +29,7 @@ struct MockPlatform {
     post_switch_delay_ms: Mutex<u64>,
     /// Simulated native OS app-switcher probe (`None` = unprobed, `Some(bool)` = Windows probe).
     app_switcher_open: Mutex<Option<bool>>,
+    suppressed: Mutex<Vec<(u16, u16, Vec<String>)>>,
 }
 
 impl MockPlatform {
@@ -223,8 +224,12 @@ impl PlatformBackend for MockPlatform {
     fn list_detected_devices(&self) -> Vec<DetectedDevice> {
         Vec::new()
     }
-    fn sync_suppressed_keys(&self, _v: u16, _p: u16, triggers: &[String]) -> Result<(), String> {
+    fn sync_suppressed_keys(&self, v: u16, p: u16, triggers: &[String]) -> Result<(), String> {
         self.log(format!("suppress:{}", triggers.len()));
+        self.suppressed
+            .lock()
+            .unwrap()
+            .push((v, p, triggers.to_vec()));
         Ok(())
     }
     fn trigger_exclusive_takeover(&self, _enable: bool) -> Result<String, String> {
@@ -4140,6 +4145,144 @@ fn app_switcher_probes_os_state_releases_on_uipi_block_and_external_close() {
     engine.tick(600, &platform);
     assert_eq!(engine.hud_snapshot(), HudSnapshot::Hidden);
     assert_eq!(platform.take(), vec!["keys:cmd:up"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn google_system_hid_keys_are_suppressed_before_learning_and_restored_after() {
+    use remotehub_runtime::LearnTarget;
+
+    let dir = std::env::temp_dir().join(format!("google-learn-suppress-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let platform = MockPlatform::default();
+    let mut engine = RuntimeEngine::new(dir.clone(), None);
+    engine.set_learn_mode_for(
+        true,
+        Some(LearnTarget {
+            vendor: Some(0x18D1),
+            product: Some(0x9450),
+            transport: Some("ble".into()),
+            ..Default::default()
+        }),
+        &platform,
+    );
+
+    let calls = platform.suppressed.lock().unwrap();
+    let &(vendor, product, ref triggers) = calls.last().unwrap();
+    assert_eq!((vendor, product), (0x18D1, 0x9450));
+    assert_eq!(triggers.len(), 17);
+    for required in ["hid:12:65", "hid:12:137", "hid:12:226", "hid:12:233"] {
+        assert!(triggers.iter().any(|trigger| trigger == required));
+    }
+    drop(calls);
+
+    engine.set_learn_mode_for(false, None, &platform);
+    let calls = platform.suppressed.lock().unwrap();
+    assert!(calls.last().unwrap().2.is_empty());
+    drop(calls);
+
+    let calls_before_other_model = platform.suppressed.lock().unwrap().len();
+    engine.set_learn_mode_for(
+        true,
+        Some(LearnTarget {
+            vendor: Some(0x620A),
+            product: Some(0x0407),
+            transport: Some("ble".into()),
+            ..Default::default()
+        }),
+        &platform,
+    );
+    assert_eq!(platform.suppressed.lock().unwrap().len(), calls_before_other_model);
+
+    // Regression 1: while an existing remote (620A:0407) is active, learning another non-Google
+    // remote + triggering sync_suppression must NEVER wipe out 620A:0407's suppression.
+    let make_remote = |id: &str, name: &str, v: u16, p: u16, trig: &str| Remote {
+        id: id.into(),
+        name: name.into(),
+        connections: vec![Connection {
+            transport: ConnectionTransport::Bluetooth,
+            vendor: v,
+            product: p,
+            vendor_id_source: None,
+            units: Vec::new(),
+        }],
+        voice_protocol: None,
+        voice: VoiceConfig::default(),
+        active_profile_id: format!("p_{id}"),
+        profiles: vec![Profile {
+            id: format!("p_{id}"),
+            name: "默认".into(),
+            vendor: v,
+            product: p,
+            image: String::new(),
+            version: 1,
+            buttons: vec![Button {
+                id: format!("b_{id}"),
+                name: "键".into(),
+                trigger: trig.into(),
+                extra_triggers: vec![],
+                action: Action::Shortcut {
+                    keys: vec!["enter".into()],
+                },
+                double_action: Action::None,
+                long_action: Action::None,
+                rect: [0.5, 0.5, 0.1, 0.1],
+                role: String::new(),
+                raw_packet: None,
+            }],
+            app_layers: vec![],
+        }],
+    };
+    let mut lib = RemoteLibrary {
+        version: 2,
+        active: "m5".into(),
+        settings: Default::default(),
+        remotes: vec![
+            make_remote("m5", "M5", 0x620A, 0x0407, "hid:7:82"),
+            make_remote("goog", "Google", 0x18D1, 0x9450, "hid:12:65"),
+        ],
+    };
+    engine.set_library(lib.clone(), &platform).unwrap();
+    engine.set_learn_mode_for(
+        true,
+        Some(LearnTarget {
+            vendor: Some(0x1234),
+            product: Some(0x5678),
+            transport: Some("ble".into()),
+            ..Default::default()
+        }),
+        &platform,
+    );
+    engine.sync_suppression(&platform);
+    {
+        let calls = platform.suppressed.lock().unwrap();
+        let last = calls.last().unwrap();
+        assert_eq!((last.0, last.1), (0x620A, 0x0407));
+        assert_eq!(last.2, vec!["hid:7:82"]);
+    }
+    engine.set_learn_mode_for(false, None, &platform);
+
+    // Regression 2: when active remote is 18D1:9450 with only 1 learned button, entering untargeted
+    // learn mode (learn_target = None) still pre-suppresses all 17 system keys (including lock
+    // hid:12:414) and restores the 1 learned button on exit.
+    lib.active = "goog".into();
+    engine.set_library(lib, &platform).unwrap();
+    engine.set_learn_mode_for(true, None, &platform);
+    {
+        let calls = platform.suppressed.lock().unwrap();
+        let last = calls.last().unwrap();
+        assert_eq!((last.0, last.1), (0x18D1, 0x9450));
+        assert_eq!(last.2.len(), 17);
+        assert!(last.2.iter().any(|t| t == "hid:12:414"));
+    }
+    engine.set_learn_mode_for(false, None, &platform);
+    {
+        let calls = platform.suppressed.lock().unwrap();
+        let last = calls.last().unwrap();
+        assert_eq!((last.0, last.1), (0x18D1, 0x9450));
+        assert_eq!(last.2, vec!["hid:12:65"]);
+    }
 
     let _ = std::fs::remove_dir_all(&dir);
 }

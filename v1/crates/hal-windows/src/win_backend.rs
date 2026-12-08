@@ -2974,16 +2974,13 @@ mod window_op_tests {
         let migrated = migrate_win_autostart_command(legacy)
             .expect("legacy Run value should be migrated");
         assert_eq!(migrated, cmd);
-        // Already-migrated command is a no-op.
         assert_eq!(migrate_win_autostart_command(&migrated), None);
-        // Prefix collision must not fool token matching.
         assert_eq!(
             migrate_win_autostart_command(r#""C:\App\10RemoteHub.exe" --start-hidden-extra"#),
             Some(r#""C:\App\10RemoteHub.exe" --start-hidden-extra --start-hidden"#.to_string())
         );
         assert_eq!(migrate_win_autostart_command("   "), None);
 
-        // Overlong paths must not exceed Windows' 260-character Run command limit.
         let deep_exe = format!(r"C:\{}\10RemoteHub.exe", "a".repeat(235));
         assert!(format_win_autostart_command(&deep_exe).is_err());
         let deep_legacy = format!("\"{deep_exe}\"");

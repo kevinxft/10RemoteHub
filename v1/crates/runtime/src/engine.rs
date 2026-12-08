@@ -248,6 +248,30 @@ pub fn can_repeat_single_action(action: &Action) -> bool {
     }
 }
 
+const GOOGLE_REMOTE_PAIR: (u16, u16) = (0x18D1, 0x9450);
+
+/// The original 18D1:9450 report map: suppress these before the first learning press,
+/// then hand the still-visible raw HID events to the add flow.
+const GOOGLE_REMOTE_SYSTEM_HID_TRIGGERS: [&str; 17] = [
+    "hid:12:65",
+    "hid:12:66",
+    "hid:12:67",
+    "hid:12:68",
+    "hid:12:69",
+    "hid:12:119",
+    "hid:12:120",
+    "hid:12:121",
+    "hid:12:137",
+    "hid:12:205",
+    "hid:12:226",
+    "hid:12:233",
+    "hid:12:234",
+    "hid:12:414",
+    "hid:12:545",
+    "hid:12:547",
+    "hid:12:548",
+];
+
 pub struct RuntimeEngine {
     pub config_dir: PathBuf,
     pub library: RemoteLibrary,
@@ -1017,6 +1041,25 @@ impl RuntimeEngine {
         self.set_learn_mode_for(enabled, None, platform)
     }
 
+    fn google_learn_suppression_active(&self) -> bool {
+        if !self.learn_mode {
+            return false;
+        }
+        match self
+            .learn_target
+            .as_ref()
+            .and_then(|target| target.vendor.zip(target.product))
+        {
+            Some(pair) => pair == GOOGLE_REMOTE_PAIR,
+            None => self.active_remote_and_profile().is_some_and(|(remote, _)| {
+                remote
+                    .connections
+                    .iter()
+                    .any(|c| (c.vendor, c.product) == GOOGLE_REMOTE_PAIR)
+            }),
+        }
+    }
+
     /// Enter or leave key-learning mode with an optional explicit enrollment target (e.g. when adding
     /// a second USB or BLE remote in the wizard while another remote is currently active).
     pub fn set_learn_mode_for(
@@ -1029,10 +1072,15 @@ impl RuntimeEngine {
         let had_remote_voice = self.voice.owner()
             == Some(crate::voice_session::VoiceOwner::RemoteMic)
             || self.voice.has_pending_remote_start();
+        let was_google_learn = self.google_learn_suppression_active();
         self.learn_mode = enabled;
         self.learn_target = if enabled { target } else { None };
+        let now_google_learn = self.google_learn_suppression_active();
         if enabled {
             self.release_all(platform, &mut notes);
+        }
+        if was_google_learn != now_google_learn {
+            self.sync_suppression(platform);
         }
         ((enabled && had_remote_voice).then_some(false), notes)
     }
@@ -1377,8 +1425,13 @@ impl RuntimeEngine {
 
     pub fn sync_suppression(&mut self, platform: &dyn PlatformBackend) {
         let mut next_devices = BTreeSet::new();
-        let triggers: Vec<String> = if let Some((remote, profile)) = self.active_remote_and_profile()
-        {
+        let triggers: Vec<String> = if self.google_learn_suppression_active() {
+            next_devices.insert(GOOGLE_REMOTE_PAIR);
+            GOOGLE_REMOTE_SYSTEM_HID_TRIGGERS
+                .iter()
+                .map(|trigger| trigger.to_string())
+                .collect()
+        } else if let Some((remote, profile)) = self.active_remote_and_profile() {
             for conn in &remote.connections {
                 next_devices.insert((conn.vendor, conn.product));
             }

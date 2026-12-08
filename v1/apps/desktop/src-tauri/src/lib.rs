@@ -1,5 +1,6 @@
 //! Live Tauri v2 desktop backend wiring `remotehub-runtime` + platform HALs + `nusb` + OS HID + CLI IPC.
 
+mod phone_remote_cmds;
 mod updater;
 
 use remotehub_ble_hci_direct::{
@@ -30,7 +31,7 @@ use remotehub_runtime::{
 use serde::Serialize;
 use serde_json::json;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// Lock that survives a panic elsewhere: a thread that panicked while holding the engine lock
@@ -96,6 +97,7 @@ const BUILTIN_REMOTE_PHOTO_PNG: &[u8] = include_bytes!("../../src/assets/remote-
 struct LiveRuntime {
     engine: Arc<Mutex<RuntimeEngine>>,
     platform: Arc<dyn PlatformBackend>,
+    phone_remote: Arc<remotehub_phone_remote::Server>,
     usb_collector: Mutex<Option<Arc<Usb0416Collector>>>,
     #[cfg(target_os = "macos")]
     mac_helper: Mutex<Option<Arc<remotehub_hal_macos::MacHelperCollector>>>,
@@ -114,6 +116,8 @@ struct LiveRuntime {
     mac_hid: Mutex<Option<remotehub_hal_macos::MacHidSharedReader>>,
     #[cfg(target_os = "windows")]
     win_hid: Mutex<Option<Arc<remotehub_hal_windows::WinRawInputReader>>>,
+    #[cfg(target_os = "linux")]
+    linux_hid: Mutex<Option<Arc<remotehub_hal_linux::LinuxEvdevReader>>>,
     voice_dispatch_gate: Arc<Mutex<u64>>,
     stop_flag: Arc<AtomicBool>,
     quitting: Arc<AtomicBool>,
@@ -122,6 +126,8 @@ struct LiveRuntime {
     update_in_flight: Arc<AtomicBool>,
     checked_release: Mutex<Option<ReleaseInfo>>,
     downloaded_update: Mutex<Option<DownloadedUpdate>>,
+    /// Resolved UI locale hint sent by the WebView (`0` = unknown/auto, `1` = zh-CN, `2` = en).
+    ui_locale_hint: AtomicU8,
     epoch: Instant,
 }
 
@@ -313,17 +319,20 @@ fn create_platform_backend() -> Arc<dyn PlatformBackend> {
     {
         Arc::new(remotehub_hal_windows::WinPlatformBackend::new())
     }
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    #[cfg(target_os = "linux")]
     {
-        // Linux fallback backend stub (real evdev/uinput lives in hal-linux)
+        Arc::new(remotehub_hal_linux::LinuxPlatformBackend::new())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
         Arc::new(FallbackPlatform)
     }
 }
 
-#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 struct FallbackPlatform;
 
-#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 impl PlatformBackend for FallbackPlatform {
     fn platform_name(&self) -> &'static str { "linux" }
     fn send_keys(&self, _: &[String], _: bool) -> Result<(), String> {
@@ -1281,6 +1290,38 @@ fn set_dock_visible(app: &AppHandle, visible: bool) {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn fit_main_window_to_screen(app: &AppHandle) {
+    const FRAME: f64 = 40.0;
+    let Some(w) = app.get_webview_window("main") else {
+        return;
+    };
+    let monitor = w
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| w.primary_monitor().ok().flatten());
+    let Some(m) = monitor else {
+        return;
+    };
+    let scale = m.scale_factor().max(0.5);
+    let area = m.work_area();
+    let avail_w = f64::from(area.size.width) / scale - 16.0;
+    let avail_h = f64::from(area.size.height) / scale - FRAME;
+    if avail_w >= 1280.0 && avail_h >= 840.0 {
+        return;
+    }
+    let min_w = avail_w.clamp(720.0, 1160.0);
+    let min_h = avail_h.clamp(460.0, 700.0);
+    let width = avail_w.clamp(min_w, 1280.0);
+    let height = avail_h.clamp(min_h, 840.0);
+    let _ = w.set_min_size(Some(tauri::LogicalSize::new(min_w, min_h)));
+    let _ = w.set_size(tauri::LogicalSize::new(width, height));
+    let x = f64::from(area.position.x) + ((avail_w + 16.0 - width) / 2.0).max(0.0) * scale;
+    let y = f64::from(area.position.y) + 4.0 * scale;
+    let _ = w.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         #[cfg(target_os = "macos")]
@@ -1303,17 +1344,89 @@ fn emit_navigate(app: &AppHandle, target: &str) {
     let _ = app.emit("remotehub://navigate", json!({ "target": target }));
 }
 
+/// Detect whether the host OS prefers a non-Chinese (English) UI when `settings.language` is `"auto"`.
+fn detect_os_prefers_english() -> bool {
+    static PREFERS_EN: OnceLock<bool> = OnceLock::new();
+    *PREFERS_EN.get_or_init(|| {
+        for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+            if let Ok(val) = std::env::var(var) {
+                let lower = val.trim().to_ascii_lowercase();
+                if !lower.is_empty() && lower != "c" && lower != "posix" {
+                    return !lower.starts_with("zh");
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(out) = std::process::Command::new("defaults")
+                .args(["read", "-g", "AppleLanguages"])
+                .output()
+            {
+                let text = String::from_utf8_lossy(&out.stdout);
+                for line in text.lines() {
+                    let trimmed = line.trim().trim_matches(|c| c == '"' || c == ',' || c == '(' || c == ')');
+                    if !trimmed.is_empty() {
+                        return !trimmed.to_ascii_lowercase().starts_with("zh");
+                    }
+                }
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn GetUserDefaultUILanguage() -> u16;
+            }
+            let lang_id = unsafe { GetUserDefaultUILanguage() };
+            // Primary language ID 0x04 = LANG_CHINESE (Simplified / Traditional / HK / SG / MO).
+            (lang_id & 0x03FF) != 0x04
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            false
+        }
+    })
+}
+
+fn is_english_ui(rt: &LiveRuntime, lib: &RemoteLibrary) -> bool {
+    match lib
+        .settings
+        .get("language")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some(s) if s.starts_with("en") => true,
+        Some(s) if s.starts_with("zh") => false,
+        _ => match rt.ui_locale_hint.load(Ordering::Relaxed) {
+            2 => true,
+            1 => false,
+            _ => detect_os_prefers_english(),
+        },
+    }
+}
+
+fn tray_tooltip_text(en: bool) -> &'static str {
+    if en {
+        "10RemoteHub · Running in background"
+    } else {
+        "10RemoteHub · 遥控器后台运行中"
+    }
+}
+
 fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let rt = app.state::<LiveRuntime>();
     let lib = rt.engine.lock_ok().library.clone();
     let paused = rt.paused.load(Ordering::Relaxed);
+    let en = is_english_ui(&rt, &lib);
+    let t = |zh: &'static str, en_s: &'static str| if en { en_s } else { zh };
 
     let menu = Menu::new(app)?;
-    menu.append(&MenuItem::with_id(app, "tray_show", "打开 10RemoteHub", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "tray_show", t("打开 10RemoteHub", "Open 10RemoteHub"), true, None::<&str>)?)?;
 
-    let remotes = Submenu::with_id(app, "tray_remotes", "切换遥控器", true)?;
+    let remotes = Submenu::with_id(app, "tray_remotes", t("切换遥控器", "Switch Remote"), true)?;
     if lib.remotes.is_empty() {
-        remotes.append(&MenuItem::with_id(app, "tray_no_remote", "未添加遥控器", false, None::<&str>)?)?;
+        remotes.append(&MenuItem::with_id(app, "tray_no_remote", t("未添加遥控器", "No remote added"), false, None::<&str>)?)?;
     }
     for r in &lib.remotes {
         remotes.append(&CheckMenuItem::with_id(
@@ -1327,7 +1440,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     }
     menu.append(&remotes)?;
 
-    let profiles = Submenu::with_id(app, "tray_profiles", "配置方案", true)?;
+    let profiles = Submenu::with_id(app, "tray_profiles", t("配置方案", "Profiles"), true)?;
     match lib.active_remote() {
         Some(r) if !r.profiles.is_empty() => {
             for p in &r.profiles {
@@ -1342,40 +1455,66 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             }
         }
         _ => {
-            profiles.append(&MenuItem::with_id(app, "tray_no_profile", "未添加遥控器", false, None::<&str>)?)?;
+            profiles.append(&MenuItem::with_id(app, "tray_no_profile", t("未添加遥控器", "No remote added"), false, None::<&str>)?)?;
         }
     }
     menu.append(&profiles)?;
+    let phone_st = rt.phone_remote.status();
+    if phone_st.enabled {
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+        let authed_phones = phone_st.clients.iter().filter(|c| c.authed).count();
+        let phone_label = if authed_phones == 0 {
+            t("微信扫码遥控（等待手机连接）", "Phone QR Remote (Waiting)").to_string()
+        } else if en {
+            format!("Phone QR Remote ({authed_phones} connected)")
+        } else {
+            format!("微信扫码遥控（已连接 {authed_phones} 台）")
+        };
+        menu.append(&MenuItem::with_id(app, "tray_phone", phone_label, true, None::<&str>)?)?;
+        if authed_phones > 0 {
+            menu.append(&MenuItem::with_id(
+                app,
+                "tray_phone_disconnect",
+                t("断开所有手机", "Disconnect All Phones"),
+                true,
+                None::<&str>,
+            )?)?;
+        }
+    }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
 
-    menu.append(&MenuItem::with_id(app, "tray_settings", "通用设置", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "tray_settings", t("通用设置", "General Settings"), true, None::<&str>)?)?;
     #[cfg(target_os = "macos")]
     {
-        let perms = Submenu::with_id(app, "tray_perms", "权限设置", true)?;
-        perms.append(&MenuItem::with_id(app, "tray_perm_accessibility", "辅助功能授权…", true, None::<&str>)?)?;
-        perms.append(&MenuItem::with_id(app, "tray_perm_input", "输入监控授权…", true, None::<&str>)?)?;
-        perms.append(&MenuItem::with_id(app, "tray_settings_status", "查看权限与连接状态…", true, None::<&str>)?)?;
+        let perms = Submenu::with_id(app, "tray_perms", t("权限设置", "Permissions"), true)?;
+        perms.append(&MenuItem::with_id(app, "tray_perm_accessibility", t("辅助功能授权…", "Accessibility Permission…"), true, None::<&str>)?)?;
+        perms.append(&MenuItem::with_id(app, "tray_perm_input", t("输入监控授权…", "Input Monitoring Permission…"), true, None::<&str>)?)?;
+        perms.append(&MenuItem::with_id(app, "tray_settings_status", t("查看权限与连接状态…", "Permissions & Connection Status…"), true, None::<&str>)?)?;
         menu.append(&perms)?;
     }
-    menu.append(&MenuItem::with_id(app, "tray_onboarding", "重新运行新手引导…", true, None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, "tray_update", "检查更新…", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "tray_onboarding", t("重新运行新手引导…", "Run Setup Guide Again…"), true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "tray_update", t("检查更新…", "Check for Updates…"), true, None::<&str>)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
 
-    menu.append(&MenuItem::with_id(app, "tray_stop_voice", "停止语音", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "tray_stop_voice", t("停止语音", "Stop Voice"), true, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(
         app,
         "tray_pause",
-        if paused { "恢复遥控器" } else { "暂停遥控器" },
+        if paused {
+            t("恢复遥控器", "Resume Remotes")
+        } else {
+            t("暂停遥控器", "Pause Remotes")
+        },
         true,
         None::<&str>,
     )?)?;
-    menu.append(&MenuItem::with_id(app, "tray_cycle_profile", "切换下一个配置方案", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "tray_cycle_profile", t("切换下一个配置方案", "Next Profile"), true, None::<&str>)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&MenuItem::with_id(app, "tray_quit", "退出", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "tray_quit", t("退出", "Quit"), true, None::<&str>)?)?;
     Ok(menu)
 }
 
-/// Rebuild the tray menu from the committed library (remote / profile radio items, pause text).
+/// Rebuild the tray menu from the committed library (remote / profile radio items, pause text, locale).
 /// Runs on its own thread so callers never wait on the engine lock.
 fn refresh_tray_menu(app: &AppHandle) {
     let app = app.clone();
@@ -1383,10 +1522,35 @@ fn refresh_tray_menu(app: &AppHandle) {
         let Some(tray) = app.tray_by_id(TRAY_ID) else {
             return;
         };
+        let rt = app.state::<LiveRuntime>();
+        let en = {
+            let lib = rt.engine.lock_ok().library.clone();
+            is_english_ui(&rt, &lib)
+        };
+        let _ = tray.set_tooltip(Some(tray_tooltip_text(en)));
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.set_title(if en {
+                "10RemoteHub · Remotes & Voice"
+            } else {
+                "10RemoteHub · 遥控器与语音"
+            });
+        }
         if let Ok(menu) = build_tray_menu(&app) {
             let _ = tray.set_menu(Some(menu));
         }
     });
+}
+
+#[tauri::command]
+fn set_ui_locale(app: AppHandle, state: State<'_, LiveRuntime>, locale: String) {
+    let code = match locale.trim().to_ascii_lowercase().as_str() {
+        s if s.starts_with("en") => 2,
+        s if s.starts_with("zh") => 1,
+        _ => 0,
+    };
+    state.ui_locale_hint.store(code, Ordering::SeqCst);
+    let _ = app.emit("remotehub://locale-changed", json!({ "locale": locale }));
+    refresh_tray_menu(&app);
 }
 
 /// Switch the active remote and/or profile from the tray through the same commit path as the UI.
@@ -1473,6 +1637,12 @@ fn handle_tray_menu_event(app_h: &AppHandle, id: &str) {
     }
     match id {
         "tray_show" => show_main_window(app_h),
+        "tray_phone" => emit_navigate(app_h, "phone"),
+        "tray_phone_disconnect" => {
+            let rt = app_h.state::<LiveRuntime>();
+            rt.phone_remote.disconnect_all();
+            refresh_tray_menu(app_h);
+        }
         "tray_settings" | "tray_settings_status" => emit_navigate(app_h, "settings"),
         "tray_onboarding" => emit_navigate(app_h, "onboarding"),
         "tray_update" => emit_navigate(app_h, "update"),
@@ -1528,9 +1698,19 @@ fn handle_tray_menu_event(app_h: &AppHandle, id: &str) {
             if let Some(active) = voice_cmd {
                 dispatch_voice_to_collectors(&rt, vgen, active);
             }
+            let en = {
+                let lib = rt.engine.lock_ok().library.clone();
+                is_english_ui(&rt, &lib)
+            };
             notes.push(UiNotification::Toast {
                 message: if now_paused {
-                    "遥控器已暂停响应并释放按键（可从托盘菜单恢复）".to_string()
+                    if en {
+                        "Remotes paused and keys released (resume from tray menu)".to_string()
+                    } else {
+                        "遥控器已暂停响应并释放按键（可从托盘菜单恢复）".to_string()
+                    }
+                } else if en {
+                    "Remotes resumed".to_string()
                 } else {
                     "遥控器已恢复响应".to_string()
                 },
@@ -1660,7 +1840,20 @@ fn publish_committed_collectors(lib: &RemoteLibrary, state: &LiveRuntime) {
     if let Some(hid) = state.win_hid.lock_ok().as_ref() {
         hid.set_accepted_connections(connections);
     }
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    if let Some(hid) = state.linux_hid.lock_ok().as_ref() {
+        let targets: Vec<remotehub_hal_linux::EvdevTarget> = connections
+            .into_iter()
+            .filter(|c| (c.vendor, c.product) != (0x0416, 0x0602))
+            .map(|c| remotehub_hal_linux::EvdevTarget {
+                vendor: c.vendor,
+                product: c.product,
+                grab_exclusive: true,
+            })
+            .collect();
+        hid.set_targets(targets);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     let _ = connections;
 }
 
@@ -2244,7 +2437,33 @@ fn set_learn_mode(
     if let Some(hid) = state.win_hid.lock_ok().as_ref() {
         hid.set_learn_mode(enabled, target_pair);
     }
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    if let Some(hid) = state.linux_hid.lock_ok().as_ref() {
+        if enabled {
+            if let Some((vendor, product)) = target_pair {
+                if (vendor, product) != (0x0416, 0x0602) {
+                    hid.set_targets(vec![remotehub_hal_linux::EvdevTarget {
+                        vendor,
+                        product,
+                        grab_exclusive: false,
+                    }]);
+                }
+            }
+        } else {
+            let lib = state.engine.lock_ok().library.clone();
+            let targets: Vec<remotehub_hal_linux::EvdevTarget> = active_hid_connections(&lib)
+                .into_iter()
+                .filter(|c| (c.vendor, c.product) != (0x0416, 0x0602))
+                .map(|c| remotehub_hal_linux::EvdevTarget {
+                    vendor: c.vendor,
+                    product: c.product,
+                    grab_exclusive: true,
+                })
+                .collect();
+            hid.set_targets(targets);
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     let _ = target_pair;
 }
 
@@ -2809,6 +3028,10 @@ fn install_downloaded_update(
     {
         *state.win_hid.lock_ok() = None;
     }
+    #[cfg(target_os = "linux")]
+    {
+        *state.linux_hid.lock_ok() = None;
+    }
 
     let app_exit = app.clone();
     thread::spawn(move || {
@@ -3239,7 +3462,17 @@ fn run_desktop(config_dir_override: Option<PathBuf>, start_hidden: bool, _mappin
     win_platform.set_state_dir(&config_dir);
     #[cfg(target_os = "windows")]
     let platform: Arc<dyn PlatformBackend> = win_platform.clone();
-    #[cfg(all(not(target_os = "windows"), not(all(feature = "mapping-e2e", target_os = "macos"))))]
+    #[cfg(target_os = "linux")]
+    let platform: Arc<dyn PlatformBackend> = {
+        let linux_platform = Arc::new(remotehub_hal_linux::LinuxPlatformBackend::new());
+        linux_platform.set_state_dir(&config_dir);
+        linux_platform
+    };
+    #[cfg(all(
+        not(target_os = "windows"),
+        not(target_os = "linux"),
+        not(all(feature = "mapping-e2e", target_os = "macos"))
+    ))]
     let platform = create_platform_backend();
     #[cfg(all(feature = "mapping-e2e", target_os = "macos"))]
     let platform: Arc<dyn PlatformBackend> = if _mapping_e2e {
@@ -3259,9 +3492,16 @@ fn run_desktop(config_dir_override: Option<PathBuf>, start_hidden: bool, _mappin
     let paused = Arc::new(AtomicBool::new(false));
     let epoch = Instant::now();
 
+    let phone_remote = phone_remote_cmds::create_phone_server(
+        &config_dir,
+        Arc::clone(&platform),
+        Arc::clone(&engine),
+    );
+
     let runtime = LiveRuntime {
         engine: Arc::clone(&engine),
         platform: Arc::clone(&platform),
+        phone_remote,
         usb_collector: Mutex::new(None),
         #[cfg(target_os = "macos")]
         mac_helper: Mutex::new(None),
@@ -3276,6 +3516,8 @@ fn run_desktop(config_dir_override: Option<PathBuf>, start_hidden: bool, _mappin
         mac_hid: Mutex::new(None),
         #[cfg(target_os = "windows")]
         win_hid: Mutex::new(None),
+        #[cfg(target_os = "linux")]
+        linux_hid: Mutex::new(None),
         voice_dispatch_gate: Arc::new(Mutex::new(0)),
         stop_flag: Arc::clone(&stop_flag),
         quitting: Arc::clone(&quitting),
@@ -3284,6 +3526,7 @@ fn run_desktop(config_dir_override: Option<PathBuf>, start_hidden: bool, _mappin
         update_in_flight: Arc::new(AtomicBool::new(false)),
         checked_release: Mutex::new(None),
         downloaded_update: Mutex::new(None),
+        ui_locale_hint: AtomicU8::new(0),
         epoch,
     };
 
@@ -3371,6 +3614,8 @@ fn run_desktop(config_dir_override: Option<PathBuf>, start_hidden: bool, _mappin
             };
 
             // 0. Configure system tray / menu bar resident icon + floating HUD click-through
+            #[cfg(target_os = "windows")]
+            fit_main_window_to_screen(&handle);
             if start_hidden {
                 // Set Accessory directly on `&mut App` before `app.run()` starts so macOS does not
                 // apply `Regular` activation policy (Dock icon flash) during `applicationDidFinishLaunching`.
@@ -3406,9 +3651,13 @@ fn run_desktop(config_dir_override: Option<PathBuf>, start_hidden: bool, _mappin
 
             match build_tray_menu(&handle) {
                 Ok(menu) => {
+                    let init_en = {
+                        let lib = rt.engine.lock_ok().library.clone();
+                        is_english_ui(&rt, &lib)
+                    };
                     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
                         .menu(&menu)
-                        .tooltip("10RemoteHub · 遥控器后台运行中")
+                        .tooltip(tray_tooltip_text(init_en))
                         .show_menu_on_left_click(cfg!(target_os = "macos"))
                         .on_menu_event(|app_h, ev| handle_tray_menu_event(app_h, ev.id().as_ref()))
                         .on_tray_icon_event(|tray, ev| {
@@ -3435,6 +3684,15 @@ fn run_desktop(config_dir_override: Option<PathBuf>, start_hidden: bool, _mappin
             // 1. Load bundled offline nine-key dictionary
             if let Some(dict) = load_bundled_dictionary(&handle) {
                 rt.engine.lock_ok().set_dictionary(dict);
+            }
+
+            // 1b. Bind & auto-start LAN Phone QR Remote if previously enabled by the user
+            phone_remote_cmds::bind_phone_events(&handle, &rt.phone_remote);
+            if rt.phone_remote.config().enabled {
+                if let Err(e) = rt.phone_remote.start() {
+                    eprintln!("[10RemoteHub] phone remote start: {e}");
+                }
+                refresh_tray_menu(&handle);
             }
 
 
@@ -3810,6 +4068,50 @@ fn run_desktop(config_dir_override: Option<PathBuf>, start_hidden: bool, _mappin
                 });
                 *rt.win_hid.lock_ok() = Some(reader);
             }
+            #[cfg(target_os = "linux")]
+            {
+                let eng_hid = Arc::clone(&rt.engine);
+                let plat_hid = Arc::clone(&rt.platform);
+                let app_hid = handle.clone();
+                let col_hid = usb_vh.clone();
+                let ble_hid = ble_vh.clone();
+                let vgate_hid = Arc::clone(&rt.voice_dispatch_gate);
+                let epoch_hid = rt.epoch;
+                let init_targets: Vec<remotehub_hal_linux::EvdevTarget> = initial_connections
+                    .into_iter()
+                    .filter(|c| (c.vendor, c.product) != (0x0416, 0x0602))
+                    .map(|c| remotehub_hal_linux::EvdevTarget {
+                        vendor: c.vendor,
+                        product: c.product,
+                        grab_exclusive: true,
+                    })
+                    .collect();
+                let reader = Arc::new(remotehub_hal_linux::LinuxEvdevReader::spawn(
+                    init_targets,
+                    move |ev| {
+                        let now_ms = epoch_hid.elapsed().as_millis() as u64;
+                        let (voice_cmd, vgen, target, notes) = {
+                            let mut eng = eng_hid.lock_ok();
+                            let (vc, ns) = eng.handle_source_event(ev, now_ms, plat_hid.as_ref());
+                            let force_stop = eng.take_pending_collector_voice_stop();
+                            let cmd = if force_stop { Some(false) } else { vc };
+                            (cmd, eng.voice_generation(), active_voice_target(&eng), ns)
+                        };
+                        if let Some(active) = voice_cmd {
+                            dispatch_voice_command(&vgate_hid, vgen, active, || {
+                                if !active || target == VoiceTarget::Usb0416 {
+                                    col_hid.set_voice_active(active);
+                                }
+                                if !active || target == VoiceTarget::Ble {
+                                    ble_hid.set_voice_active(active);
+                                }
+                            });
+                        }
+                        emit_notifications(&app_hid, notes);
+                    },
+                ));
+                *rt.linux_hid.lock_ok() = Some(reader);
+            }
 
             // 4. Apply initial key suppression AFTER Windows suppression sink is attached
             rt.engine.lock_ok().sync_suppression(rt.platform.as_ref());
@@ -3967,7 +4269,19 @@ fn run_desktop(config_dir_override: Option<PathBuf>, start_hidden: bool, _mappin
             open_external_url,
             open_backups_folder,
             set_voice_hud_enabled,
-            set_onboarding_completed
+            set_onboarding_completed,
+            set_ui_locale,
+            phone_remote_cmds::phone_remote_status,
+            phone_remote_cmds::phone_remote_set_enabled,
+            phone_remote_cmds::phone_remote_update_settings,
+            phone_remote_cmds::phone_remote_regenerate_token,
+            phone_remote_cmds::phone_remote_restart,
+            phone_remote_cmds::phone_remote_disconnect_all,
+            phone_remote_cmds::phone_remote_add_app,
+            phone_remote_cmds::phone_remote_remove_app,
+            phone_remote_cmds::phone_remote_export_modes_json,
+            phone_remote_cmds::phone_remote_import_modes_json,
+            phone_remote_cmds::phone_remote_clear_modes
         ])
         .build(context)
         .expect("error building 10RemoteHub");
@@ -3980,6 +4294,7 @@ fn run_desktop(config_dir_override: Option<PathBuf>, start_hidden: bool, _mappin
         if let RunEvent::Exit = event {
             let rt = app_handle.state::<LiveRuntime>();
             rt.stop_flag.store(true, Ordering::SeqCst);
+            rt.phone_remote.stop();
             let _ = rt.engine.lock_ok().shutdown(rt.platform.as_ref());
             *rt.usb_collector.lock_ok() = None;
             #[cfg(target_os = "macos")]
@@ -4008,6 +4323,10 @@ fn run_desktop(config_dir_override: Option<PathBuf>, start_hidden: bool, _mappin
             #[cfg(target_os = "windows")]
             {
                 *rt.win_hid.lock_ok() = None;
+            }
+            #[cfg(target_os = "linux")]
+            {
+                *rt.linux_hid.lock_ok() = None;
             }
         }
     });

@@ -7,6 +7,8 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
+import { useI18n } from "../i18n";
+import { localizeBackendMessage } from "../i18n/backend";
 import { mouseMoveStatus } from "../mouseMove";
 import { nineKeyStatus } from "../nineKey";
 import { listLaunchableApps, pickPathDialog, subscribeFileDrop } from "../api";
@@ -93,6 +95,7 @@ export function Inspector({
   onOpenNineKey,
   onOpenMouseMove,
 }: InspectorProps) {
+  const { locale, tr, tf } = useI18n();
   const [draftChip, setDraftChip] = useState<string | null>(null);
 
   const [textDraft, setTextDraft] = useState("");
@@ -173,7 +176,7 @@ export function Inspector({
       const list = await listLaunchableApps();
       setLaunchableApps(list);
     } catch (err) {
-      setBrowseError(String(err));
+      setBrowseError(localizeBackendMessage(String(err)));
     } finally {
       setLaunchableLoading(false);
     }
@@ -245,7 +248,7 @@ export function Inspector({
 
   const palette = useMemo(
     () => buildPalette(commonActions, platform, gesture),
-    [commonActions, platform, gesture]
+    [commonActions, platform, gesture, locale]
   );
 
   const hasLayerOverride = Boolean(button && layer?.overrides[button.id]?.[gesture]);
@@ -276,14 +279,21 @@ export function Inspector({
     return (
       <aside className="rh-inspector">
         <div className="rh-inspector-head">
-          <h3 className="rh-inspector-key-title">选择一个按键</h3>
-          <div className="rh-inspector-summary">在左侧遥控器照片上点任意按键或引线。</div>
+          <h3 className="rh-inspector-key-title">{tr("选择一个按键", "Select a Button")}</h3>
+          <div className="rh-inspector-summary">
+            {tr("在左侧遥控器照片上点任意按键或引线。", "Click any button or callout on the remote photo on the left.")}
+          </div>
         </div>
       </aside>
     );
   }
 
-  const gestureLabel = gesture === "single" ? "单击" : gesture === "double" ? "双击" : "长按";
+  const gestureLabel =
+    gesture === "single"
+      ? tr("单击", "Single")
+      : gesture === "double"
+        ? tr("双击", "Double")
+        : tr("长按", "Long Press");
   const baseGestureAction = button
     ? gesture === "single"
       ? button.action
@@ -293,13 +303,20 @@ export function Inspector({
     : undefined;
   const baseGestureText =
     !baseGestureAction || baseGestureAction.kind === "none"
-      ? "未设置"
+      ? tr("未设置", "Unassigned")
       : actionText(baseGestureAction, commonMap, platform);
   const summaryText = textDirty
-    ? `未保存 · 原动作保留：${actionText(savedAction, commonMap, platform)}`
+    ? tf("未保存 · 原动作保留：{act}", "Unsaved · Current: {act}", {
+        act: actionText(savedAction, commonMap, platform),
+      })
     : layer && !hasLayerOverride
-      ? `继承全局默认：${actionText(inheritedAction ?? { kind: "none" }, commonMap, platform)}`
-      : `${gestureLabel}动作：${actionText(savedAction, commonMap, platform)}`;
+      ? tf("继承全局默认：{act}", "Inherits Global Default: {act}", {
+          act: actionText(inheritedAction ?? { kind: "none" }, commonMap, platform),
+        })
+      : tf("{gesture}动作：{act}", "{gesture}: {act}", {
+          gesture: gestureLabel,
+          act: actionText(savedAction, commonMap, platform),
+        });
 
   const modifierChoices = isMacPlatform(platform)
     ? [
@@ -316,7 +333,7 @@ export function Inspector({
       ];
 
   return (
-    <aside className="rh-inspector" aria-label="按键动作检查器">
+    <aside className="rh-inspector" aria-label={tr("按键动作检查器", "Button Action Inspector")}>
       {gridModalOpen && (
         <GridEditorModal
           buttonName={button.name}
@@ -415,33 +432,54 @@ export function Inspector({
       <div className="rh-inspector-head">
         <SegmentedControl
           compact
-          ariaLabel="选择按键手势"
+          ariaLabel={tr("选择按键手势", "Choose button gesture")}
           value={voiceKey || mouseExclusive ? "single" : gesture}
           options={[
             {
               value: "single",
-              label: "单击",
-              tip: "轻按一下就执行。这个键若也设了「双击」，会稍等 0.28 秒确认没有第二下再执行。",
+              label: tr("单击", "Single"),
+              tip: tr(
+                "轻按一下就执行。这个键若也设了「双击」，会稍等 0.28 秒确认没有第二下再执行。",
+                "Runs on a single tap. If Double Press is also assigned, waits 0.28s to confirm no second press arrives."
+              ),
             },
             {
               value: "double",
-              label: "双击",
+              label: tr("双击", "Double"),
               disabled: voiceKey || mouseExclusive,
               tip: voiceKey
-                ? "语音键固定为按住说话，不能设置双击。"
+                ? tr(
+                    "语音键固定为按住说话，不能设置双击。",
+                    "The Voice key is dedicated to voice input and cannot have a Double Press action."
+                  )
                 : mouseExclusive
-                  ? "模拟鼠标会独占整颗按键，不能再设置双击。"
-                  : "0.28 秒内连按两下时执行；不设置则这个键没有双击。",
+                  ? tr(
+                      "模拟鼠标会独占整颗按键，不能再设置双击。",
+                      "Mouse actions take over the entire button and cannot combine with Double Press."
+                    )
+                  : tr(
+                      "0.28 秒内连按两下时执行；不设置则这个键没有双击。",
+                      "Runs when pressed twice within 0.28s. Leave unassigned to keep single press instant."
+                    ),
             },
             {
               value: "long",
-              label: "长按",
+              label: tr("长按", "Long Press"),
               disabled: voiceKey || mouseExclusive,
               tip: voiceKey
-                ? "语音键固定为按住说话，不能设置长按。"
+                ? tr(
+                    "语音键固定为按住说话，不能设置长按。",
+                    "The Voice key is dedicated to voice input and cannot have a Long Press action."
+                  )
                 : mouseExclusive
-                  ? "模拟鼠标会独占整颗按键，不能再设置长按。"
-                  : "按住超过 0.55 秒时执行，不用等松手；不设置则这个键没有长按。",
+                  ? tr(
+                      "模拟鼠标会独占整颗按键，不能再设置长按。",
+                      "Mouse actions take over the entire button and cannot combine with Long Press."
+                    )
+                  : tr(
+                      "按住超过 0.55 秒时执行，不用等松手；不设置则这个键没有长按。",
+                      "Triggers after holding for 0.55s (no release needed). Leave unassigned to disable."
+                    ),
             },
           ]}
           onChange={(g) => onGestureChange(g)}
@@ -451,7 +489,7 @@ export function Inspector({
           <h3 className="rh-inspector-key-title">{button.name}</h3>
           {layer && (
             <span className="rh-card-caption">
-              {hasLayerOverride ? `★ ${layer.name}` : "继承全局"}
+              {hasLayerOverride ? `★ ${layer.name}` : tr("继承全局", "Inherited")}
             </span>
           )}
         </div>
@@ -463,7 +501,7 @@ export function Inspector({
           <div className="rh-inline-editor">
             <ShortcutRecorder
               compact
-              ariaLabel="录制按键或组合键"
+              ariaLabel={tr("录制按键或组合键", "Record key or shortcut")}
               keys={savedAction.kind === "shortcut" ? (savedAction.keys ?? []) : []}
               platform={platform}
               allowModifierOnly={false}
@@ -479,15 +517,18 @@ export function Inspector({
           <div className="rh-inline-editor">
             <textarea
               className="rh-textarea"
-              placeholder="输入按下此键时自动粘贴的文本（支持中文与多行）"
+              placeholder={tr(
+                "输入按下此键时自动粘贴的文本（支持中文与多行）",
+                "Text to paste automatically when pressed (supports Unicode and multiple lines)"
+              )}
               value={textDraft}
               onChange={(e) => setTextDraft(e.target.value)}
             />
             <div className="rh-field-inline">
-              <span className="rh-card-caption">输入后自动按回车发送</span>
+              <span className="rh-card-caption">{tr("输入后自动按回车发送", "Press Enter after pasting")}</span>
               <ToggleSwitch
                 checked={textEnter}
-                ariaLabel="输入后自动按回车发送"
+                ariaLabel={tr("输入后自动按回车发送", "Press Enter after pasting")}
                 onChange={setTextEnter}
               />
             </div>
@@ -495,14 +536,17 @@ export function Inspector({
               <button
                 type="button"
                 className="rh-btn is-sm is-primary"
-                title="保存后按键就把这段文字粘贴到当前光标处。"
+                title={tr(
+                  "保存后按键就把这段文字粘贴到当前光标处。",
+                  "Pastes this text at the active cursor position when pressed."
+                )}
                 disabled={!textDraft.length}
                 onClick={() => {
                   setDraftChip(null);
                   onAssignAction(gesture, { kind: "text", text: textDraft, enter: textEnter });
                 }}
               >
-                保存文本
+                {tr("保存文本", "Save Text")}
               </button>
             </div>
           </div>
@@ -511,7 +555,9 @@ export function Inspector({
         {!voiceKey && (activeChip === "hold" || activeChip === "latch") && (
           <div className="rh-inline-editor">
             <label className="rh-field-label" htmlFor="rh-mod-select">
-              选择要{activeChip === "hold" ? "按住" : "保持"}的修饰键
+              {activeChip === "hold"
+                ? tr("选择要按住的修饰键", "Choose modifier key to hold")
+                : tr("选择要保持的修饰键", "Choose modifier key to latch")}
             </label>
             <select
               id="rh-mod-select"
@@ -562,7 +608,7 @@ export function Inspector({
                       });
                     }
                   } catch (err) {
-                    setBrowseError(String(err));
+                    setBrowseError(localizeBackendMessage(String(err)));
                   }
                 }
               }}
@@ -575,17 +621,29 @@ export function Inspector({
             >
               <div className="rh-drop-zone-title">
                 {dropHover
-                  ? "松手即可绑定此路径"
+                  ? tr("松手即可绑定此路径", "Drop to bind this path")
                   : activeChip === "toggle_app"
-                    ? "把桌面应用图标拖到这里，或点此从列表选"
-                    : "把要打开的文件拖到这里，或点此浏览"}
+                    ? tr(
+                        "把桌面应用图标拖到这里，或点此从列表选",
+                        "Drop an app icon here, or click to pick from list"
+                      )
+                    : tr(
+                        "把要打开的文件拖到这里，或点此浏览",
+                        "Drop a file or folder here, or click to browse"
+                      )}
               </div>
               <div className="rh-drop-zone-sub">
                 {activeChip === "toggle_app"
                   ? isMacPlatform(platform)
-                    ? "支持直接拖入 .app，或从本机「应用程序」列表搜索"
-                    : "支持直接拖入桌面快捷方式 / .exe，或从本机列表（含公用桌面）搜索"
-                  : "支持任意文件或文件夹，拖入即自动保存"}
+                    ? tr(
+                        "支持直接拖入 .app，或从本机「应用程序」列表搜索",
+                        "Drop any .app bundle, or search installed Applications"
+                      )
+                    : tr(
+                        "支持直接拖入桌面快捷方式 / .exe，或从本机列表（含公用桌面）搜索",
+                        "Drop a desktop shortcut / .exe, or search installed apps"
+                      )
+                  : tr("支持任意文件或文件夹，拖入即自动保存", "Supports any file or folder — saves on drop")}
               </div>
             </div>
 
@@ -603,12 +661,14 @@ export function Inspector({
                     }
                   }}
                 >
-                  {appPickerOpen ? "收起应用列表" : "从本机应用列表选…"}
+                  {appPickerOpen
+                    ? tr("收起应用列表", "Hide App List")
+                    : tr("从本机应用列表选…", "Pick Installed App…")}
                 </button>
                 <button
                   type="button"
                   className="rh-btn is-sm"
-                  title="从磁盘浏览 .exe / .lnk / .app。"
+                  title={tr("从磁盘浏览 .exe / .lnk / .app。", "Browse disk for .exe / .lnk / .app.")}
                   onClick={async () => {
                     setBrowseError("");
                     try {
@@ -620,11 +680,11 @@ export function Inspector({
                         onAssignAction(gesture, { kind: "toggle_app", target: picked });
                       }
                     } catch (err) {
-                      setBrowseError(String(err));
+                      setBrowseError(localizeBackendMessage(String(err)));
                     }
                   }}
                 >
-                  浏览磁盘…
+                  {tr("浏览磁盘…", "Browse…")}
                 </button>
               </div>
             )}
@@ -636,7 +696,7 @@ export function Inspector({
                     className="rh-input is-sm"
                     style={{ flex: 1 }}
                     type="text"
-                    placeholder="搜索应用名（如 微信、QQ、WorkBuddy）…"
+                    placeholder={tr("搜索应用名（如 微信、QQ、WorkBuddy）…", "Search app name (e.g. Chrome, Slack)…")}
                     value={appFilter}
                     onChange={(e) => setAppFilter(e.target.value)}
                     autoFocus
@@ -647,25 +707,32 @@ export function Inspector({
                     disabled={launchableLoading}
                     onClick={() => void loadLaunchableApps()}
                   >
-                    {launchableLoading ? "读取中…" : "刷新"}
+                    {launchableLoading ? tr("读取中…", "Loading…") : tr("刷新", "Refresh")}
                   </button>
                 </div>
                 <div className="rh-app-picker-list">
                   {launchableLoading && launchableApps.length === 0 ? (
-                    <div className="rh-card-caption">正在扫描桌面、开始菜单与运行中应用…</div>
+                    <div className="rh-card-caption">
+                      {tr("正在扫描桌面、开始菜单与运行中应用…", "Scanning installed and running apps…")}
+                    </div>
                   ) : filteredLaunchableApps.length === 0 ? (
-                    <div className="rh-card-caption">未找到匹配的应用，可直接把桌面图标拖到上方虚线框内。</div>
+                    <div className="rh-card-caption">
+                      {tr(
+                        "未找到匹配的应用，可直接把桌面图标拖到上方虚线框内。",
+                        "No matching apps found. You can drag an app icon onto the drop zone above."
+                      )}
+                    </div>
                   ) : (
                     filteredLaunchableApps.map((item) => {
                       const tag =
                         item.source === "running"
-                          ? "运行中"
+                          ? tr("运行中", "Running")
                           : item.source === "desktop"
-                            ? "桌面"
+                            ? tr("桌面", "Desktop")
                             : item.source === "start_menu"
-                              ? "开始菜单"
+                              ? tr("开始菜单", "Start Menu")
                               : item.source === "applications"
-                                ? "应用程序"
+                                ? tr("应用程序", "Applications")
                                 : "";
                       return (
                         <button
@@ -698,7 +765,9 @@ export function Inspector({
             )}
 
             <label className="rh-field-label" htmlFor="rh-target-path">
-              {activeChip === "toggle_app" ? "应用程序路径（也可直接粘贴）" : "目标文件路径"}
+              {activeChip === "toggle_app"
+                ? tr("应用程序路径（也可直接粘贴）", "Application Path (or paste directly)")
+                : tr("目标文件路径", "Target File Path")}
             </label>
             <div style={{ display: "flex", gap: 6 }}>
               <input
@@ -711,7 +780,7 @@ export function Inspector({
                     ? isMacPlatform(platform)
                       ? "/Applications/Notes.app"
                       : "C:\\Program Files\\...\\app.exe"
-                    : "选择、拖入或输入文件路径"
+                    : tr("选择、拖入或输入文件路径", "Pick, drop, or enter file path")
                 }
                 value={targetDraft}
                 onChange={(e) => setTargetDraft(e.target.value)}
@@ -720,7 +789,7 @@ export function Inspector({
                 <button
                   type="button"
                   className="rh-btn is-sm"
-                  title="从磁盘上选择要打开的文件。"
+                  title={tr("从磁盘上选择要打开的文件。", "Browse disk for a file to open.")}
                   onClick={async () => {
                     setBrowseError("");
                     try {
@@ -735,11 +804,11 @@ export function Inspector({
                         });
                       }
                     } catch (err) {
-                      setBrowseError(String(err));
+                      setBrowseError(localizeBackendMessage(String(err)));
                     }
                   }}
                 >
-                  浏览…
+                  {tr("浏览…", "Browse…")}
                 </button>
               )}
             </div>
@@ -749,25 +818,25 @@ export function Inspector({
                   className="rh-input is-sm"
                   style={{ flex: 1 }}
                   type="text"
-                  placeholder="打开方式（留空使用系统默认）"
+                  placeholder={tr("打开方式（留空使用系统默认）", "Open with (leave blank for system default)")}
                   value={appDraft}
                   onChange={(e) => setAppDraft(e.target.value)}
                 />
                 <button
                   type="button"
                   className="rh-btn is-sm"
-                  title="从「应用程序」里选择要打开的 App。"
+                  title={tr("从「应用程序」里选择要打开的 App。", "Choose an app to open this file with.")}
                   onClick={async () => {
                     setBrowseError("");
                     try {
                       const picked = await pickPathDialog("app");
                       if (picked) setAppDraft(picked);
                     } catch (err) {
-                      setBrowseError(String(err));
+                      setBrowseError(localizeBackendMessage(String(err)));
                     }
                   }}
                 >
-                  选择 App…
+                  {tr("选择 App…", "Choose App…")}
                 </button>
               </div>
             )}
@@ -780,7 +849,10 @@ export function Inspector({
               <button
                 type="button"
                 className="rh-btn is-sm is-primary"
-                title="保存后按键就用上面的方式打开这个文件或 App。"
+                title={tr(
+                  "保存后按键就用上面的方式打开这个文件或 App。",
+                  "Saves this path so pressing the button opens it."
+                )}
                 disabled={!targetDraft.trim()}
                 onClick={() => {
                   setDraftChip(null);
@@ -793,7 +865,7 @@ export function Inspector({
                   );
                 }}
               >
-                保存路径
+                {tr("保存路径", "Save Path")}
               </button>
             </div>
           </div>
@@ -802,13 +874,13 @@ export function Inspector({
         {!voiceKey && activeChip === "mac_shortcut" && (
           <div className="rh-inline-editor">
             <label className="rh-field-label" htmlFor="rh-mac-sc">
-              选择或输入快捷指令名称
+              {tr("选择或输入快捷指令名称", "Pick or enter Apple Shortcut name")}
             </label>
             <input
               id="rh-mac-sc"
               className="rh-input is-sm"
               list="rh-mac-shortcuts-list"
-              placeholder="例如：专注模式"
+              placeholder={tr("例如：专注模式", "e.g. Focus Mode")}
               value={targetDraft}
               onChange={(e) => setTargetDraft(e.target.value)}
             />
@@ -821,14 +893,14 @@ export function Inspector({
               <button
                 type="button"
                 className="rh-btn is-sm is-primary"
-                title="保存后按键就运行这个快捷指令。"
+                title={tr("保存后按键就运行这个快捷指令。", "Runs this Apple Shortcut when pressed.")}
                 disabled={!targetDraft.trim()}
                 onClick={() => {
                   setDraftChip(null);
                   onAssignAction(gesture, { kind: "mac_shortcut", target: targetDraft.trim() });
                 }}
               >
-                保存快捷指令
+                {tr("保存快捷指令", "Save Shortcut")}
               </button>
             </div>
           </div>
@@ -840,10 +912,13 @@ export function Inspector({
             <button
               type="button"
               className="rh-btn is-sm is-primary"
-              title="重新指定遥控器上哪颗键对应九键的数字 0–9、方向、确定、退格和切换。"
+              title={tr(
+                "重新指定遥控器上哪颗键对应九键的数字 0–9、方向、确定、退格和切换。",
+                "Reassign which remote keys map to digits 0–9, arrows, OK, Backspace, and Switch."
+              )}
               onClick={() => onOpenNineKey?.()}
             >
-              调整九键键位…
+              {tr("调整九键键位…", "Configure T9 Keys…")}
             </button>
           </div>
         )}
@@ -856,10 +931,13 @@ export function Inspector({
             <button
               type="button"
               className="rh-btn is-sm is-primary"
-              title="重新指定鼠标移动模式的上、下、左、右、确定及可选返回键（触发键不可与 5 个控制键重合）。"
+              title={tr(
+                "重新指定鼠标移动模式的上、下、左、右、确定及可选返回键（触发键不可与 5 个控制键重合）。",
+                "Reassign Up, Down, Left, Right, OK, and optional Back keys for cursor mode (cannot overlap with the trigger key)."
+              )}
               onClick={() => onOpenMouseMove?.()}
             >
-              调整鼠标控制键…
+              {tr("调整鼠标控制键…", "Configure Cursor Keys…")}
             </button>
           </div>
         )}
@@ -870,13 +948,24 @@ export function Inspector({
               {Array.from({ length: 9 }, (_, i) => {
                 const cell = savedAction.kind === "grid" ? savedAction.cells?.[i] : undefined;
                 const empty = !cell || cell.action.kind === "none";
-                const label = empty ? `${i + 1} · 空` : `${i + 1} · ${cell.title || "已设"}`;
+                const label = empty
+                  ? `${i + 1} · ${tr("空", "Empty")}`
+                  : `${i + 1} · ${cell.title || tr("已设", "Set")}`;
                 return (
                   <button
                     key={i}
                     type="button"
                     className={`rh-mini-grid-tile ${empty ? "is-empty" : ""}`}
-                    title={empty ? `第 ${i + 1} 格还没有动作，点击设置` : `第 ${i + 1} 格：${cell.title || "已设置动作"}，点击修改`}
+                    title={
+                      empty
+                        ? tf("第 {n} 格还没有动作，点击设置", "Slot {n} is empty — click to configure", {
+                            n: i + 1,
+                          })
+                        : tf("第 {n} 格：{title}，点击修改", "Slot {n}: {title} — click to edit", {
+                            n: i + 1,
+                            title: cell.title || tr("已设置动作", "Assigned"),
+                          })
+                    }
                     onClick={() => setGridModalOpen(true)}
                   >
                     {label}
@@ -887,10 +976,13 @@ export function Inspector({
             <button
               type="button"
               className="rh-btn is-sm is-primary"
-              title="设置 3×3 面板每一格的名字和动作；按遥控器数字 1–9 直接执行对应格。"
+              title={tr(
+                "设置 3×3 面板每一格的名字和动作；按遥控器数字 1–9 直接执行对应格。",
+                "Configure each cell in the 3×3 panel; press digits 1–9 on your remote to trigger directly."
+              )}
               onClick={() => setGridModalOpen(true)}
             >
-              配置九宫格…
+              {tr("配置九宫格…", "Configure 3×3 Grid…")}
             </button>
           </div>
         )}
@@ -899,16 +991,21 @@ export function Inspector({
           <div className="rh-inline-editor">
             <div className="rh-card-caption">
               {savedAction.kind === "macro" && savedAction.steps?.length
-                ? `已编排 ${savedAction.steps.length} 步连续动作`
-                : "点击下方按钮编排 1–8 步连续动作"}
+                ? tf("已编排 {n} 步连续动作", "{n} steps configured", {
+                    n: savedAction.steps.length,
+                  })
+                : tr("点击下方按钮编排 1–8 步连续动作", "Click below to build a 1–8 step sequence")}
             </div>
             <button
               type="button"
               className="rh-btn is-sm is-primary"
-              title="按顺序编排最多 8 步操作（按键、文本、等待等）；执行中按返回键可随时中止。"
+              title={tr(
+                "按顺序编排最多 8 步操作（按键、文本、等待等）；执行中按返回键可随时中止。",
+                "Chain up to 8 actions (shortcuts, text, waits); press Back on the remote anytime to abort."
+              )}
               onClick={() => setMacroModalOpen(true)}
             >
-              配置动作链…
+              {tr("配置动作链…", "Configure Macro…")}
             </button>
           </div>
         )}
@@ -917,27 +1014,37 @@ export function Inspector({
           <div className="rh-inline-editor">
             {savedAction.kind === "ui_element" && savedAction.spec ? (
               <div className="rh-card-caption">
-                已绑定{savedAction.target === "focus" ? "聚焦" : "点击"}控件：
+                {savedAction.target === "focus"
+                  ? tr("已绑定聚焦控件：", "Bound focus target: ")
+                  : tr("已绑定点击控件：", "Bound click target: ")}
                 <strong>
-                  {String((savedAction.spec as Record<string, unknown>).label ?? "界面控件")}
+                  {String((savedAction.spec as Record<string, unknown>).label ?? tr("界面控件", "UI Control"))}
                 </strong>
                 {String((savedAction.spec as Record<string, unknown>).app_name ?? "") ||
                 savedAction.application
-                  ? `（${String((savedAction.spec as Record<string, unknown>).app_name ?? "") || savedAction.application}）`
+                  ? ` (${String((savedAction.spec as Record<string, unknown>).app_name ?? "") || savedAction.application})`
                   : ""}
               </div>
             ) : (
               <div className="rh-card-caption">
-                支持悬停自动捕捉目标软件中的任意按钮或输入框（无需手动输入）。
+                {tr(
+                  "支持悬停自动捕捉目标软件中的任意按钮或输入框（无需手动输入）。",
+                  "Hover to automatically capture any button or input field inside a running app."
+                )}
               </div>
             )}
             <button
               type="button"
               className="rh-btn is-sm is-primary"
-              title="在屏幕上指定一个按钮或区域：按键时直接点击它，或把焦点移到它（如滚动区、输入框）。"
+              title={tr(
+                "在屏幕上指定一个按钮或区域：按键时直接点击它，或把焦点移到它（如滚动区、输入框）。",
+                "Pick an on-screen button or region to click or focus directly when pressed."
+              )}
               onClick={() => setUiPickerOpen(true)}
             >
-              {savedAction.kind === "ui_element" ? "重新指定界面控件…" : "指定界面控件…"}
+              {savedAction.kind === "ui_element"
+                ? tr("重新指定界面控件…", "Re-pick UI Control…")
+                : tr("指定界面控件…", "Pick UI Control…")}
             </button>
           </div>
         )}
@@ -948,7 +1055,7 @@ export function Inspector({
             (((savedAction.spec as Record<string, unknown> | undefined)?.path as string[] | undefined)
               ?.length ?? 0) >= 2 ? (
               <div className="rh-card-caption">
-                已选菜单：
+                {tr("已选菜单：", "Menu item: ")}
                 <strong>
                   {(
                     ((savedAction.spec as Record<string, unknown> | undefined)?.path as
@@ -956,22 +1063,32 @@ export function Inspector({
                       | undefined) ?? []
                   ).join(" → ")}
                 </strong>
-                {savedAction.application ? `（仅限 ${savedAction.application}）` : "（前台任意应用）"}
+                {savedAction.application
+                  ? tf("（仅限 {app}）", " ({app} only)", { app: savedAction.application })
+                  : tr("（前台任意应用）", " (any foreground app)")}
               </div>
             ) : (
               <div className="rh-card-caption">
-                从运行中的应用顶部菜单栏里直接点选命令，支持任意层级子菜单。
+                {tr(
+                  "从运行中的应用顶部菜单栏里直接点选命令，支持任意层级子菜单。",
+                  "Pick any command directly from a running app's menu bar, including nested submenus."
+                )}
               </div>
             )}
             <div style={{ display: "flex", gap: 6 }}>
               <button
                 type="button"
                 className="rh-btn is-sm is-primary"
-                title="从目标应用顶部菜单栏里点选一个命令；以后按键就直接执行它，不占用快捷键。"
+                title={tr(
+                  "从目标应用顶部菜单栏里点选一个命令；以后按键就直接执行它，不占用快捷键。",
+                  "Pick a menu command to trigger directly without needing a keyboard shortcut."
+                )}
                 style={{ flex: 1 }}
                 onClick={() => setMenuPickerOpen(true)}
               >
-                {menuPathDraft ? "重新选择菜单命令…" : "选择菜单命令…"}
+                {menuPathDraft
+                  ? tr("重新选择菜单命令…", "Change Menu Command…")
+                  : tr("选择菜单命令…", "Pick Menu Command…")}
               </button>
             </div>
           </div>
@@ -979,19 +1096,37 @@ export function Inspector({
 
         {unsupportedWhy && (
           <div className="rh-inspector-hint is-warn" role="note">
-            当前系统无法执行这个动作：{unsupportedWhy}。配置已保留，可以改选其他动作。
+            {tf(
+              "当前系统无法执行这个动作：{why}。配置已保留，可以改选其他动作。",
+              "Cannot run on this OS: {why}. Saved configuration is preserved; you may pick another action.",
+              { why: unsupportedWhy }
+            )}
           </div>
         )}
         <div className="rh-inspector-hint">
           {voiceKey ? (
-            "语音键固定负责开始与结束语音输入（单次最长 60 秒），不会与其他按键冲突。"
+            tr(
+              "语音键固定负责开始与结束语音输入（单次最长 60 秒），不会与其他按键冲突。",
+              "The Voice key is dedicated to starting and stopping dictation (up to 60s per session) without conflicting with other buttons."
+            )
           ) : activeChip === "repeat_single" && effBtn ? (
             effBtn.action.kind === "none" ? (
-              "当前尚未设置「单击」动作；请先切回「单击」选一个动作，按住就会连续触发它。"
+              tr(
+                "当前尚未设置「单击」动作；请先切回「单击」选一个动作，按住就会连续触发它。",
+                'No "Single" press action is assigned yet. Assign a Single press action first so holding repeats it.'
+              )
             ) : !canRepeatSingleAction(effBtn.action) ? (
-              `当前单击动作（${actionText(effBtn.action, commonMap, platform)}）不支持连续重复。可以连发的是按键/组合键、文本，以及滚动、翻页、音量、切歌、标签页、窗口、桌面切换和撤销这类常见操作。`
+              tf(
+                "当前单击动作（{act}）不支持连续重复。可以连发的是按键/组合键、文本，以及滚动、翻页、音量、切歌、标签页、窗口、桌面切换和撤销这类常见操作。",
+                'The current Single action ({act}) cannot auto-repeat. Repeatable actions include shortcuts, text, scrolling, paging, volume, tracks, tabs, windows, desktops, and undo.',
+                { act: actionText(effBtn.action, commonMap, platform) }
+              )
             ) : (
-              `按住不放将每隔 80ms 连续触发单击动作「${actionText(effBtn.action, commonMap, platform)}」，松手即停（可与双击共存）。`
+              tf(
+                "按住不放将每隔 80ms 连续触发单击动作「{act}」，松手即停（可与双击共存）。",
+                'Holding repeats "{act}" every 80 ms until released (compatible with Double Press).',
+                { act: actionText(effBtn.action, commonMap, platform) }
+              )
             )
           ) : (
             chipHint(activeChip, platform)
@@ -1004,26 +1139,42 @@ export function Inspector({
               <button
                 type="button"
                 className="rh-btn is-sm is-danger"
-                title={layer ? `移除此应用对${gestureLabel}的覆盖，恢复全局默认（${baseGestureText}）` : "只清除当前手势；另外两种手势的设置保留"}
+                title={
+                  layer
+                    ? tf(
+                        "移除此应用对{gesture}的覆盖，恢复全局默认（{base}）",
+                        "Remove this app's {gesture} override and restore Global Default ({base})",
+                        { gesture: gestureLabel, base: baseGestureText }
+                      )
+                    : tr(
+                        "只清除当前手势；另外两种手势的设置保留",
+                        "Clears only this gesture; the other two gestures remain unchanged"
+                      )
+                }
                 onClick={() => {
                   setDraftChip(null);
                   onClearAction(gesture);
                 }}
               >
-                {layer ? "恢复继承全局" : `清除${gestureLabel}`}
+                {layer
+                  ? tr("恢复继承全局", "Restore Global")
+                  : tf("清除{gesture}", "Clear {gesture}", { gesture: gestureLabel })}
               </button>
             )}
             {layer && (
               <button
                 type="button"
                 className="rh-btn is-sm is-quiet"
-                title="只在此应用中屏蔽当前手势，不影响全局默认"
+                title={tr(
+                  "只在此应用中屏蔽当前手势，不影响全局默认",
+                  "Disable this gesture only in this app without changing Global Default"
+                )}
                 onClick={() => {
                   setDraftChip(null);
                   onMuteInLayer(gesture);
                 }}
               >
-                此应用无操作
+                {tr("此应用无操作", "No Action Here")}
               </button>
             )}
             <span className="rh-spacer" />
@@ -1033,10 +1184,13 @@ export function Inspector({
                 <button
                   type="button"
                   className="rh-btn is-sm"
-                  title="立刻执行一次当前动作，看看效果；不用拿起遥控器。"
+                  title={tr(
+                    "立刻执行一次当前动作，看看效果；不用拿起遥控器。",
+                    "Trigger this action immediately to test it without touching the remote."
+                  )}
                   onClick={() => onTestAction(savedAction)}
                 >
-                  测试
+                  {tr("测试", "Test")}
                 </button>
               )}
           </div>
@@ -1049,29 +1203,31 @@ export function Inspector({
           <div className="rh-card-body">
             <div className="rh-voice-summary-card">
               <div className="rh-voice-summary-row">
-                <span className="rh-field-label">麦克风来源</span>
+                <span className="rh-field-label">{tr("麦克风来源", "Microphone Source")}</span>
                 <strong>
                   {remote.voice.mic_source === "remote"
-                    ? "用遥控器麦克风"
+                    ? tr("用遥控器麦克风", "Remote Microphone")
                     : remote.voice.mic_source === "computer"
-                      ? "用电脑麦克风"
-                      : "未启用"}
+                      ? tr("用电脑麦克风", "Computer Microphone")
+                      : tr("未启用", "Off")}
                 </strong>
               </div>
               {remote.voice.mic_source !== "disabled" && (
                 <>
                   <div className="rh-voice-summary-row">
-                    <span className="rh-field-label">语音软件唤起键</span>
+                    <span className="rh-field-label">{tr("语音软件唤起键", "Voice App Trigger")}</span>
                     <strong>
                       {remote.voice.trigger_mode === "manual"
-                        ? "手动控制识别软件"
+                        ? tr("手动控制识别软件", "Manual")
                         : formatChordReadable(remote.voice.trigger_keys, platform)}
                     </strong>
                   </div>
                   <div className="rh-voice-summary-row">
-                    <span className="rh-field-label">怎么说话</span>
+                    <span className="rh-field-label">{tr("怎么说话", "Recording Mode")}</span>
                     <strong>
-                      {remote.voice.record_mode === "hold" ? "按住说话" : "按一下切换"}
+                      {remote.voice.record_mode === "hold"
+                        ? tr("按住说话", "Hold to Talk")
+                        : tr("按一下切换", "Press to Toggle")}
                     </strong>
                   </div>
                 </>
@@ -1079,21 +1235,29 @@ export function Inspector({
             </div>
 
             <div className="rh-card-caption">
-              所有语音麦克风、唤起快捷键和识别软件对齐设置统一在「语音设置」页面管理，避免多处修改产生混淆。
+              {tr(
+                "所有语音麦克风、唤起快捷键和识别软件对齐设置统一在「语音设置」页面管理，避免多处修改产生混淆。",
+                'Manage microphone source, trigger hotkeys, and dictation alignment together in the "Voice" tab.'
+              )}
             </div>
 
             <button
               type="button"
               className="rh-btn is-primary"
-              title="麦克风来源、识别软件的唤起键和录音方式（按住说话或按一下开始/再按结束）都在「语音设置」页调整。"
+              title={tr(
+                "麦克风来源、识别软件的唤起键和录音方式（按住说话或按一下开始/再按结束）都在「语音设置」页调整。",
+                "Configure microphone source, dictation hotkeys, and recording mode in the Voice tab."
+              )}
               onClick={onGoVoiceSettings}
             >
-              前往「语音设置」配置 →
+              {tr("前往「语音设置」配置 →", "Open Voice Settings →")}
             </button>
           </div>
         ) : (
           <>
-            <div className="rh-side-caption">选择当前手势要执行的动作</div>
+            <div className="rh-side-caption">
+              {tr("选择当前手势要执行的动作", "Choose an action for this gesture")}
+            </div>
             {palette.map((group) => (
               <div key={group.group} className="rh-palette-group">
                 <div className="rh-palette-group-title">{group.group}</div>
@@ -1119,13 +1283,13 @@ export function Inspector({
         {!layer && (
           <div style={{ borderTop: "1px solid var(--line)", paddingTop: 10 }}>
             <Disclosure
-              label="名称与位置"
+              label={tr("名称与位置", "Name & Position")}
               open={detailsOpen}
               onToggle={() => setDetailsOpen((v) => !v)}
             >
               <div className="rh-field-stack">
                 <label className="rh-field-label" htmlFor="rh-btn-name">
-                  按键名称
+                  {tr("按键名称", "Button Name")}
                 </label>
                 <input
                   id="rh-btn-name"
@@ -1141,17 +1305,17 @@ export function Inspector({
               </div>
 
               <div className="rh-field-inline">
-                <span className="rh-field-label">在照片上框选位置</span>
+                <span className="rh-field-label">{tr("在照片上框选位置", "Edit Position on Photo")}</span>
                 <ToggleSwitch
                   checked={editMode}
-                  ariaLabel="在照片上框选位置"
+                  ariaLabel={tr("在照片上框选位置", "Edit Position on Photo")}
                   onChange={onToggleEditMode}
                 />
               </div>
 
               <div className="rh-rect-grid">
-                {(["X", "Y", "宽", "高"] as const).map((axis, idx) => (
-                  <label key={axis} className="rh-rect-input">
+                {(["X", "Y", tr("宽", "W"), tr("高", "H")] as const).map((axis, idx) => (
+                  <label key={idx} className="rh-rect-input">
                     <span>{axis}</span>
                     <input
                       type="number"
@@ -1173,13 +1337,13 @@ export function Inspector({
 
               <div className="rh-field-stack">
                 <div className="rh-field-inline">
-                  <span className="rh-field-label">初始按键报文</span>
+                  <span className="rh-field-label">{tr("初始按键报文", "Raw Key Packet")}</span>
                   <span className="rh-card-caption">
                     {button.raw_packet?.source === "captured"
-                      ? "已实测记录"
+                      ? tr("已实测记录", "Captured")
                       : button.raw_packet?.press_hex
-                        ? "已记录（导出时保留）"
-                        : "首次按下后自动记录"}
+                        ? tr("已记录（导出时保留）", "Saved (included in export)")
+                        : tr("首次按下后自动记录", "Auto-captured on first press")}
                   </span>
                 </div>
                 {button.raw_packet?.press_hex && (
@@ -1192,7 +1356,7 @@ export function Inspector({
 
               <div className="rh-field-inline">
                 <label className="rh-btn is-sm" style={{ cursor: "pointer" }}>
-                  更换照片…
+                  {tr("更换照片…", "Replace Photo…")}
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
@@ -1209,7 +1373,7 @@ export function Inspector({
                   className="rh-link-btn is-danger"
                   onClick={onRemoveButton}
                 >
-                  移除这个键
+                  {tr("移除这个键", "Remove Button")}
                 </button>
               </div>
             </Disclosure>

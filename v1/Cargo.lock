@@ -3,6 +3,12 @@
 version = 4
 
 [[package]]
+name = "adler2"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+
+[[package]]
 name = "anstream"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -157,6 +163,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "crc32fast"
+version = "1.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
+dependencies = [
+ "cfg-if",
+]
+
+[[package]]
 name = "crypto-common"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -184,6 +199,26 @@ checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "fdeflate"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
+dependencies = [
+ "simd-adler32",
+]
+
+[[package]]
+name = "flate2"
+version = "1.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+dependencies = [
+ "crc32fast",
+ "miniz_oxide 0.9.1",
+ "zlib-rs",
 ]
 
 [[package]]
@@ -218,6 +253,17 @@ checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
 dependencies = [
  "typenum",
  "version_check",
+]
+
+[[package]]
+name = "getrandom"
+version = "0.2.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "wasi",
 ]
 
 [[package]]
@@ -304,6 +350,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "miniz_oxide"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
+dependencies = [
+ "adler2",
+ "simd-adler32",
+]
+
+[[package]]
+name = "miniz_oxide"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
+dependencies = [
+ "adler2",
+ "simd-adler32",
+]
+
+[[package]]
 name = "nusb"
 version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -341,6 +407,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
 
 [[package]]
+name = "png"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61"
+dependencies = [
+ "bitflags",
+ "crc32fast",
+ "fdeflate",
+ "flate2",
+ "miniz_oxide 0.8.9",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -366,9 +445,9 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "remotehub-ble-hci-direct"
-version = "1.0.0-alpha.59"
+version = "1.0.0-alpha.60"
 dependencies = [
- "getrandom",
+ "getrandom 0.4.3",
  "nusb",
  "remotehub-core",
  "serde",
@@ -378,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "remotehub-cli"
-version = "1.0.0-alpha.59"
+version = "1.0.0-alpha.60"
 dependencies = [
  "clap",
  "remotehub-core",
@@ -389,25 +468,25 @@ dependencies = [
 
 [[package]]
 name = "remotehub-codec-adpcm"
-version = "1.0.0-alpha.59"
+version = "1.0.0-alpha.60"
 
 [[package]]
 name = "remotehub-codec-g7221"
-version = "1.0.0-alpha.59"
+version = "1.0.0-alpha.60"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "remotehub-codec-msbc"
-version = "1.0.0-alpha.59"
+version = "1.0.0-alpha.60"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "remotehub-core"
-version = "1.0.0-alpha.59"
+version = "1.0.0-alpha.60"
 dependencies = [
  "remotehub-codec-adpcm",
  "remotehub-codec-g7221",
@@ -421,7 +500,7 @@ dependencies = [
 
 [[package]]
 name = "remotehub-ffi"
-version = "1.0.0-alpha.59"
+version = "1.0.0-alpha.60"
 dependencies = [
  "remotehub-core",
  "serde",
@@ -431,16 +510,19 @@ dependencies = [
 
 [[package]]
 name = "remotehub-hal-linux"
-version = "1.0.0-alpha.59"
+version = "1.0.0-alpha.60"
 dependencies = [
+ "libc",
  "remotehub-core",
+ "remotehub-runtime",
  "serde",
+ "serde_json",
  "thiserror",
 ]
 
 [[package]]
 name = "remotehub-hal-macos"
-version = "1.0.0-alpha.59"
+version = "1.0.0-alpha.60"
 dependencies = [
  "remotehub-codec-g7221",
  "remotehub-core",
@@ -452,7 +534,7 @@ dependencies = [
 
 [[package]]
 name = "remotehub-hal-windows"
-version = "1.0.0-alpha.59"
+version = "1.0.0-alpha.60"
 dependencies = [
  "remotehub-ble-hci-direct",
  "remotehub-core",
@@ -466,8 +548,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "remotehub-phone-remote"
+version = "1.0.0-alpha.60"
+dependencies = [
+ "getrandom 0.2.17",
+ "log",
+ "png",
+ "remotehub-core",
+ "remotehub-runtime",
+ "serde",
+ "serde_json",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "remotehub-runtime"
-version = "1.0.0-alpha.59"
+version = "1.0.0-alpha.60"
 dependencies = [
  "nusb",
  "remotehub-core",
@@ -479,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "remotehub-win-driver-service"
-version = "1.0.0-alpha.59"
+version = "1.0.0-alpha.60"
 dependencies = [
  "clap",
  "remotehub-hal-windows",
@@ -567,6 +663,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "simd-adler32"
+version = "0.3.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -644,7 +746,7 @@ version = "1.29.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 dependencies = [
- "getrandom",
+ "getrandom 0.4.3",
  "js-sys",
  "sha1_smol",
  "wasm-bindgen",
@@ -655,6 +757,12 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "wasi"
+version = "0.11.1+wasi-snapshot-preview1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "wasm-bindgen"
@@ -964,6 +1072,12 @@ name = "windows_x86_64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+
+[[package]]
+name = "zlib-rs"
+version = "0.6.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac"
 
 [[package]]
 name = "zmij"

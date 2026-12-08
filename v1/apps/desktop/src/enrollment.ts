@@ -1,27 +1,27 @@
 /**
- * Add-remote access verdicts, 「试按一次」guidance, capability boundaries and the
- * 「复制给 AI 的求助」text — ported from v0.3.1 `protocols.py` (ACCESS_* / MIC_*) and
- * `enrollment.py` (KEY_GUIDANCE / BOUNDARIES / STEP_HELP / classify / ai_request).
+ * Add-remote access verdicts, press-test guidance, capability boundaries and the
+ * Copy Help Request for AI text — ported from v0.3.1 `protocols.py` and `enrollment.py`.
  *
  * Each boundary separates what this project actually did from directions worth trying;
  * nothing here is a fixed recipe. Texts never include serials, paths or key logs.
  */
+import { displayTransport, tf, tr } from "./i18n";
 import type { DetectedDevice, UnlistedDevice } from "./types";
 
 export type AccessLevel = "direct" | "one_click" | "unsupported" | "not_seen";
 export type MicLevel = "direct" | "dongle" | "none";
 
 export const ACCESS_LEVELS: Record<AccessLevel, [string, string]> = {
-  direct: ["✅", "直接接入"],
-  one_click: ["🔧", "点一下就能接入"],
-  unsupported: ["⚠️", "目前无法自动接入"],
-  not_seen: ["❓", "看不到设备"],
+  get direct(): [string, string] { return ["✅", tr("直接接入", "Direct Support")]; },
+  get one_click(): [string, string] { return ["🔧", tr("点一下就能接入", "One-Click Setup")]; },
+  get unsupported(): [string, string] { return ["⚠️", tr("目前无法自动接入", "Not Automatically Supported Yet")]; },
+  get not_seen(): [string, string] { return ["❓", tr("看不到设备", "Device Not Seen")]; },
 };
 
 export const MIC_LEVELS: Record<MicLevel, string> = {
-  direct: "直接能用",
-  dongle: "换蓝牙棒直连能用",
-  none: "目前用不了",
+  get direct() { return tr("直接能用", "Works Directly"); },
+  get dongle() { return tr("换蓝牙棒直连能用", "Works via External Bluetooth Dongle"); },
+  get none() { return tr("目前用不了", "Not Supported Yet"); },
 };
 
 export function accessHeading(level: AccessLevel): string {
@@ -30,23 +30,33 @@ export function accessHeading(level: AccessLevel): string {
 }
 
 const RECEIVER_0416_0602 = [0x0416, 0x0602] as const;
-/** BLE TV-box voice remote (firmware FIBER0D) whose voice the dongle route decodes. */
 const FIBER0D_PAIR = [0x0416, 0x0300] as const;
-/** BLE remote with HID mSBC voice: the computer's own Bluetooth delivers about 1/4 of its audio. */
 const MSBC_PAIR = [0x2717, 0x32b8] as const;
 
 // -- the four kinds of remote (v1/docs/REMOTE-TYPES.md) ---------------------------------
 
 export type RemoteKind = "receiver" | "standard_bt" | "partial_bt" | "dongle_bt";
 
-export const REMOTE_KINDS: Record<RemoteKind, { n: number; title: string; examples: string }> = {
-  receiver: { n: 1, title: "2.4G 接收器遥控器", examples: "运营商机顶盒配套的 2.4G 语音遥控器 0416:0602" },
-  standard_bt: { n: 2, title: "标准蓝牙遥控器", examples: "蓝牙飞鼠 620A:0407、蓝牙键盘" },
-  partial_bt: { n: 3, title: "系统读不全的蓝牙遥控器", examples: "谷歌遥控器 18D1:9450" },
+export const REMOTE_KINDS: Record<RemoteKind, { readonly n: number; readonly title: string; readonly examples: string }> = {
+  receiver: {
+    n: 1,
+    get title() { return tr("2.4G 接收器遥控器", "2.4G Receiver Remote"); },
+    get examples() { return tr("运营商机顶盒配套的 2.4G 语音遥控器 0416:0602", "Carrier set-top box 2.4G voice remote 0416:0602"); },
+  },
+  standard_bt: {
+    n: 2,
+    get title() { return tr("标准蓝牙遥控器", "Standard Bluetooth Remote"); },
+    get examples() { return tr("蓝牙飞鼠 620A:0407、蓝牙键盘", "Bluetooth air mouse 620A:0407, Bluetooth keyboard"); },
+  },
+  partial_bt: {
+    n: 3,
+    get title() { return tr("系统读不全的蓝牙遥控器", "Partially-Read Bluetooth Remote"); },
+    get examples() { return tr("谷歌遥控器 18D1:9450", "Google Remote 18D1:9450"); },
+  },
   dongle_bt: {
     n: 4,
-    title: "蓝牙棒直连遥控器",
-    examples: "运营商 BLE 机顶盒遥控器 0416:0300、小米万能遥控器 2717:32B8",
+    get title() { return tr("蓝牙棒直连遥控器", "USB Bluetooth Dongle Direct Remote"); },
+    get examples() { return tr("运营商 BLE 机顶盒遥控器 0416:0300、小米万能遥控器 2717:32B8", "Carrier BLE set-top box remote 0416:0300, Xiaomi Universal Remote 2717:32B8"); },
   },
 };
 
@@ -58,11 +68,6 @@ const KNOWN_KINDS: [readonly [number, number], RemoteKind][] = [
   [MSBC_PAIR, "dongle_bt"],
 ];
 
-/**
- * Which of the four kinds a device is: already on the dongle or refused by the OS → 4; a
- * remote we have tested → its kind; otherwise USB → 1, Bluetooth whose keys the OS was seen
- * dropping → 3, other Bluetooth → 2.
- */
 export function remoteKindOf(
   dev: { transport: string; vendor: number; product: number; id?: string; rejected_by_system?: boolean },
   opts: { keysDropped?: boolean } = {}
@@ -75,43 +80,111 @@ export function remoteKindOf(
   return null;
 }
 
-/**
- * Kind 1 with no key at all: a receiver bought separately (not shipped with this remote) has to
- * be paired with the remote first. Shown on the test page after 「这次没收到所选设备的键」.
- */
+export function getReceiverPairingHint(): string {
+  return tr(
+    "如果这个接收器是后来单独买的（不是和遥控器一起来的），要先让遥控器和接收器配对：接收器插好后，按遥控器说明书的配对方法操作（多数是同时按住两个键几秒，指示灯快闪后松开），配好后再按一次键。",
+    "If this receiver was bought separately from the remote, pair them first: with the receiver plugged in, follow the remote's pairing combo (usually holding two keys for a few seconds until the LED flashes), then press a key again."
+  );
+}
+
+export function getSystemBtWakeHint(): string {
+  return tr(
+    "蓝牙遥控器闲置几分钟后会休眠，短按没有反应：先长按任意键约 3 秒唤醒（这一下不算），再按一次键。不要在系统蓝牙里删除它，删除后 App 也找不到它；已经删了就重新配对（谷歌遥控器：同时按住 Home 和返回键 3–5 秒）。连着却一直没反应时，取出电池 5 秒再装回。",
+    "Bluetooth remotes sleep after a few idle minutes: hold any key for ~3 seconds to wake it first, then press again. Do NOT remove it from system Bluetooth (the app can't find unpaired remotes; re-pair Google Remote with Home + Back for 3–5 s). If connected yet silent, remove batteries for 5 seconds."
+  );
+}
+
+/** Kept as backward-compatible string getters for tests and callers. */
 export const RECEIVER_PAIRING_HINT =
   "如果这个接收器是后来单独买的（不是和遥控器一起来的），要先让遥控器和接收器配对：接收器插好后，" +
   "按遥控器说明书的配对方法操作（多数是同时按住两个键几秒，指示灯快闪后松开），配好后再按一次键。";
 
-/** No key from a remote on the computer's own Bluetooth: it may be asleep, or unpaired. */
 export const SYSTEM_BT_WAKE_HINT =
   "蓝牙遥控器闲置几分钟后会休眠，短按没有反应：先长按任意键约 3 秒唤醒（这一下不算），再按一次键。" +
   "不要在系统蓝牙里删除它，删除后 App 也找不到它；已经删了就重新配对（谷歌遥控器：同时按住 Home 和返回键 3–5 秒）。" +
   "连着却一直没反应时，取出电池 5 秒再装回。";
 
 /** The four kinds for someone about to add a remote, from simplest to most work. */
-export const REMOTE_KIND_GUIDE: { kind: RemoteKind; recognize: string; setup: string }[] = [
+export const REMOTE_KIND_GUIDE: { readonly kind: RemoteKind; readonly recognize: string; readonly setup: string }[] = [
   {
     kind: "receiver",
-    recognize: "自带一个插在电脑上的 USB 小接收器，多是运营商机顶盒配套的遥控器。",
-    setup: "插上接收器就能用；Windows 上点一次「让 App 接管这个接收器」。",
+    get recognize() {
+      return tr(
+        "自带一个插在电脑上的 USB 小接收器，多是运营商机顶盒配套的遥控器。",
+        "Ships with its own small USB 2.4G receiver (common on carrier set-top box remotes)."
+      );
+    },
+    get setup() {
+      return tr(
+        "插上接收器就能用；Windows 上点一次「让 App 接管这个接收器」。",
+        "Plug in the receiver; on Windows, click Let App Take Over Receiver once."
+      );
+    },
   },
   {
     kind: "standard_bt",
-    recognize: "飞鼠、蓝牙键盘这类，在系统蓝牙里配对后每个键都有反应。",
-    setup: "在系统蓝牙里配对即可。",
+    get recognize() {
+      return tr(
+        "飞鼠、蓝牙键盘这类，在系统蓝牙里配对后每个键都有反应。",
+        "Air mice and Bluetooth keyboards where every key works after OS pairing."
+      );
+    },
+    get setup() {
+      return tr("在系统蓝牙里配对即可。", "Simply pair in system Bluetooth settings.");
+    },
   },
   {
     kind: "partial_bt",
-    recognize: "能在系统蓝牙里配对，但只有部分键有反应，甚至只剩语音键，例如谷歌遥控器及各种兼容款。",
-    setup: "配对后装一次补键组件（Windows 装好后用「重启」重启一次电脑），或改用蓝牙棒直连。",
+    get recognize() {
+      return tr(
+        "能在系统蓝牙里配对，但只有部分键有反应，甚至只剩语音键，例如谷歌遥控器及各种兼容款。",
+        "Pairs in system Bluetooth, but only some keys (or only the Voice key) respond — e.g., Google Remote and compatible models."
+      );
+    },
+    get setup() {
+      return tr(
+        "配对后装一次补键组件（Windows 装好后用「重启」重启一次电脑），或改用蓝牙棒直连。",
+        "Install Key Helper after pairing (full Windows Restart required), or use an external Bluetooth dongle."
+      );
+    },
   },
   {
     kind: "dongle_bt",
-    recognize: "电脑自带蓝牙连不上、系统不认，或连上了但声音收不全，例如运营商 BLE 机顶盒遥控器、小米万能遥控器。",
-    setup: "插一只外接 USB 蓝牙棒，在本页下方「外接 USB 蓝牙棒直连」扫描连接。",
+    get recognize() {
+      return tr(
+        "电脑自带蓝牙连不上、系统不认，或连上了但声音收不全，例如运营商 BLE 机顶盒遥控器、小米万能遥控器。",
+        "Built-in Bluetooth can't pair, the OS rejects it, or voice frames drop — e.g., carrier BLE remotes and Xiaomi Universal Remote."
+      );
+    },
+    get setup() {
+      return tr(
+        "插一只外接 USB 蓝牙棒，在本页下方「外接 USB 蓝牙棒直连」扫描连接。",
+        "Plug in an external USB Bluetooth dongle and scan under External USB Bluetooth Dongle Direct below."
+      );
+    },
   },
 ];
+
+export function getReceiverVsDongle(): string {
+  return tr(
+    "2.4G 接收器和蓝牙棒长得都像一个 USB 小插头，但不是一回事：2.4G 接收器是遥控器自带、和它配好对的，只认这一只遥控器（第 1 类）；蓝牙棒是另外买的通用 USB 蓝牙适配器，给第 3、4 类蓝牙遥控器用。2.4G 接收器不能当蓝牙棒用，蓝牙棒也收不到 2.4G 遥控器的信号。",
+    "A 2.4G receiver and a Bluetooth dongle look similar, but they are not interchangeable: a 2.4G receiver ships paired to one specific remote (Category 1), whereas a Bluetooth dongle is a generic USB Bluetooth adapter for Category 3/4 Bluetooth remotes."
+  );
+}
+
+export function getUnsupportedRemotesText(): string {
+  return tr(
+    "暂不支持：红外遥控器（只对着电视发红外光，电脑收不到）；用私有格式通信、App 还解不出来的遥控器。",
+    "Not currently supported: infrared (IR) remotes (computers lack an IR receiver), and remotes using unrecognized proprietary protocols."
+  );
+}
+
+export function getRemoteMicNote(): string {
+  return tr(
+    "能不能用遥控器上的麦克风，只看 App 认不认得它的语音格式，和属于哪一类无关；认不得的，语音键照样能唤起输入法，用电脑麦克风说话。",
+    "Remote microphone support depends only on whether the app recognizes its voice format, regardless of category. Other remotes can still trigger dictation with your computer's microphone."
+  );
+}
 
 export const RECEIVER_VS_DONGLE =
   "2.4G 接收器和蓝牙棒长得都像一个 USB 小插头，但不是一回事：2.4G 接收器是遥控器自带、和它配好对的，只认这一只遥控器（第 1 类）；蓝牙棒是另外买的通用 USB 蓝牙适配器，给第 3、4 类蓝牙遥控器用。2.4G 接收器不能当蓝牙棒用，蓝牙棒也收不到 2.4G 遥控器的信号。";
@@ -122,10 +195,13 @@ export const UNSUPPORTED_REMOTES =
 export const REMOTE_MIC_NOTE =
   "能不能用遥控器上的麦克风，只看 App 认不认得它的语音格式，和属于哪一类无关；认不得的，语音键照样能唤起输入法，用电脑麦克风说话。";
 
-/** 「这只遥控器属于第 N 类：…」 with the remotes of that kind we tested. */
 export function remoteKindText(kind: RemoteKind): string {
   const k = REMOTE_KINDS[kind];
-  return `这只遥控器属于第 ${k.n} 类「${k.title}」（同类：${k.examples}）。`;
+  return tf(
+    "这只遥控器属于第 {n} 类「{title}」（同类：{examples}）。",
+    "This remote belongs to Category {n}: {title} (similar: {examples}).",
+    { n: k.n, title: k.title, examples: k.examples }
+  );
 }
 
 function isPair(dev: { vendor: number; product: number }, pair: readonly [number, number]) {
@@ -137,25 +213,28 @@ function isBluetooth(transport: string): boolean {
   return transport === "蓝牙" || t.includes("bluetooth") || t === "ble";
 }
 
-/** Plain-language access level of a readable device, without protocol jargon. */
 export function deviceAccess(dev: DetectedDevice): { level: AccessLevel; text: string } {
   if (dev.needs_takeover) {
     return {
       level: "one_click",
-      text: `${accessHeading("one_click")}：点下方「让 App 接管这个接收器」，App 就能自己读它的全部按键。`,
+      text: tf(
+        "{head}：点下方「让 App 接管这个接收器」，App 就能自己读它的全部按键。",
+        "{head}: Click \"Let App Take Over Receiver\" below so the app can read all keys directly.",
+        { head: accessHeading("one_click") }
+      ),
     };
   }
   let detail: string;
   if (isPair(dev, RECEIVER_0416_0602) || dev.voice_protocol === "usb-0416-0602") {
-    detail = "配套接收器 0416:0602，全部按键都能读。";
+    detail = tr("配套接收器 0416:0602，全部按键都能读。", "Dedicated receiver 0416:0602 — all keys are readable.");
   } else if (dev.id.startsWith("ble:")) {
-    detail = "已通过外接蓝牙棒直连，按键都能读。";
+    detail = tr("已通过外接蓝牙棒直连，按键都能读。", "Connected directly via external USB Bluetooth dongle — all keys are readable.");
   } else if (isBluetooth(dev.transport)) {
-    detail = "电脑蓝牙已经读到这只遥控器的按键。";
+    detail = tr("电脑蓝牙已经读到这只遥控器的按键。", "System Bluetooth is reading keys from this remote.");
   } else {
-    detail = "电脑已经读到这个 USB 接收器的按键。";
+    detail = tr("电脑已经读到这个 USB 接收器的按键。", "System is reading keys from this USB receiver.");
   }
-  return { level: "direct", text: `${accessHeading("direct")}：${detail}` };
+  return { level: "direct", text: `${accessHeading("direct")}${tr("：", ": ")}${detail}` };
 }
 
 export function deviceMicLevel(dev: DetectedDevice): MicLevel {
@@ -170,30 +249,43 @@ export function deviceMicLevel(dev: DetectedDevice): MicLevel {
   return "none";
 }
 
-/** What the user can do with the remote's own microphone, one plain sentence each. */
 export function micText(level: MicLevel, platform: string): string {
-  const head = `遥控器麦克风${MIC_LEVELS[level]}：`;
+  const head = tf("遥控器麦克风{lvl}：", "Remote microphone ({lvl}): ", { lvl: MIC_LEVELS[level] });
   if (level === "direct") {
-    const vmic = platform === "win32" ? "CABLE Output" : platform === "darwin" ? "10RemoteHub Microphone" : "本应用的虚拟麦克风";
+    const vmic =
+      platform === "win32"
+        ? "CABLE Output"
+        : platform === "darwin"
+          ? "10RemoteHub Microphone"
+          : tr("本应用的虚拟麦克风", "this app's virtual microphone");
     return (
       head +
-      `保存后到「语音设置」选「用遥控器麦克风」，按语音键说话即可；输入法的麦克风请选「系统默认」或「${vmic}」。`
+      tf(
+        "保存后到「语音设置」选「用遥控器麦克风」，按语音键说话即可；输入法的麦克风请选「系统默认」或「{vmic}」。",
+        "After saving, select Remote Microphone in Voice Settings; set your speech app's mic to System Default or \"{vmic}\".",
+        { vmic }
+      )
     );
   }
   if (level === "dongle") {
     return (
       head +
-      "通过电脑自带蓝牙收不到这只遥控器的声音；插一只外接 USB 蓝牙棒直连后就能收音。" +
-      "在那之前语音键可以触发识别，用电脑麦克风说话。"
+      tr(
+        "通过电脑自带蓝牙收不到这只遥控器的声音；插一只外接 USB 蓝牙棒直连后就能收音。在那之前语音键可以触发识别，用电脑麦克风说话。",
+        "Built-in Bluetooth drops this remote's audio; connect via an external USB Bluetooth dongle for full audio. Until then, the voice key can trigger dictation using your computer mic."
+      )
     );
   }
   return (
     head +
-    "语音键仍可触发识别，用电脑麦克风说话；想用遥控器自带的麦克风，可以点「复制给 AI 的求助」请 AI 协助适配。"
+    tr(
+      "语音键仍可触发识别，用电脑麦克风说话；想用遥控器自带的麦克风，可以点「复制给 AI 的求助」请 AI 协助适配。",
+      "The voice key can still trigger dictation with your computer mic. Click Copy Help Request for AI if you want help adapting this remote's built-in mic."
+    )
   );
 }
 
-// -- 「试按一次」 ---------------------------------------------------------------------
+// -- Press-test guidance ---------------------------------------------------------------
 
 export type ProbeStep =
   | "not_visible"
@@ -210,26 +302,27 @@ export type ProbeStep =
   | "disconnected";
 
 export const KEY_GUIDANCE: Record<ProbeStep, string> = {
-  not_visible:
-    "先插拔 USB 接收器，或在系统蓝牙设置确认已连接，再点「重新扫描」。系统已连接但这里仍看不到时，可复制接入诊断。",
-  select_device: "选择这只遥控器，再按下并松开一个键。",
-  waiting: "只按所选遥控器上的一个键，松开后等候确认。",
-  down_only: "已经收到按下。请松开；若仍卡在这一步，可换一个普通键再试。",
-  no_signal: "这次没收到所选设备的键。先检查连接、权限或占用，再试数字键或方向键。",
-  missing_release: "收到按下后没有收到松开。换一个键试试；其他键可以正常学习。",
-  multiple_keys:
-    "这次收到多个信号。请只按一个键。如果同一个实体键反复发出多个信号，可复制接入诊断。",
-  duplicate_key:
-    "这个信号已绑定到现有位置。若按的是另一颗实体键，可以复制接入诊断检查原始报告能否区分。",
-  confirmed: "已收到一对按下和松开，这只遥控器的按键能读。下一步导入照片学习按键。",
-  open_failed: "找到设备，但暂时无法打开按键接口。检查输入监控、设备占用或驱动状态后重试。",
-  enumeration_failed: "系统设备列表暂时读不到。点「重新扫描」；如果持续失败，可以复制接入诊断。",
-  disconnected: "这次试按已结束。重新连接并确认新的连接后再学习。",
+  get not_visible() {
+    return tr(
+      "先插拔 USB 接收器，或在系统蓝牙设置确认已连接，再点「重新扫描」。系统已连接但这里仍看不到时，可复制接入诊断。",
+      "Unplug/replug the USB receiver or check system Bluetooth is connected, then click Rescan. If still missing, copy diagnostics."
+    );
+  },
+  get select_device() { return tr("选择这只遥控器，再按下并松开一个键。", "Select this remote, then press and release a key."); },
+  get waiting() { return tr("只按所选遥控器上的一个键，松开后等候确认。", "Press and release one button on the selected remote."); },
+  get down_only() { return tr("已经收到按下。请松开；若仍卡在这一步，可换一个普通键再试。", "Key-down received — release it. If stuck, try another regular button."); },
+  get no_signal() { return tr("这次没收到所选设备的键。先检查连接、权限或占用，再试数字键或方向键。", "No signal received from the selected device. Check connection/permissions and try a number or arrow key."); },
+  get missing_release() { return tr("收到按下后没有收到松开。换一个键试试；其他键可以正常学习。", "Key-down arrived without a release event. Try another button."); },
+  get multiple_keys() { return tr("这次收到多个信号。请只按一个键。如果同一个实体键反复发出多个信号，可复制接入诊断。", "Multiple signals received — press only one key at a time. Copy diagnostics if one key always emits multiple codes."); },
+  get duplicate_key() { return tr("这个信号已绑定到现有位置。若按的是另一颗实体键，可以复制接入诊断检查原始报告能否区分。", "This signal is already bound to another button. Copy diagnostics if a distinct physical key emits the same code."); },
+  get confirmed() { return tr("已收到一对按下和松开，这只遥控器的按键能读。下一步导入照片学习按键。", "Clean press & release received — this remote's keys work! Next, import a photo to learn keys."); },
+  get open_failed() { return tr("找到设备，但暂时无法打开按键接口。检查输入监控、设备占用或驱动状态后重试。", "Device found, but its key interface couldn't open. Check Input Monitoring, exclusivity, or driver state."); },
+  get enumeration_failed() { return tr("系统设备列表暂时读不到。点「重新扫描」；如果持续失败，可以复制接入诊断。", "Could not read system device list. Click Rescan or copy diagnostics if this persists."); },
+  get disconnected() { return tr("这次试按已结束。重新连接并确认新的连接后再学习。", "Test ended. Reconnect and confirm the new link before learning."); },
 };
 
 const RECOGNIZED_KEY = /^(?:hid:(?:7|12):[0-9]{1,5}|win:[0-9]{1,5}:[0246])$/;
 
-/** Copy model and observations without device names, IDs beyond VID:PID, paths or packets. */
 export function diagnosticText(opts: {
   step: ProbeStep | string;
   platform: string;
@@ -259,6 +352,9 @@ function hex4(n: number): string {
 export const SKILL_URL =
   "https://raw.githubusercontent.com/yizhixiaoheigou/10RemoteHub/main/SKILL.md";
 
+export const SKILL_EN_URL =
+  "https://raw.githubusercontent.com/yizhixiaoheigou/10RemoteHub/main/v1/SKILL.en.md";
+
 export type BoundaryCase =
   | "private_usb"
   | "vendor_page"
@@ -278,11 +374,10 @@ interface Boundary {
   caution: string;
 }
 
-export const BOUNDARIES: Record<BoundaryCase, Boundary> = {
+const BOUNDARIES_ZH: Record<BoundaryCase, Boundary> = {
   private_usb: {
     title: "私有 USB 接口",
-    signs:
-      "系统 USB 列表里有这个设备，但它没有可读的键盘/媒体键接口；或接口被系统驱动独占、普通方式打不开。",
+    signs: "系统 USB 列表里有这个设备，但它没有可读的键盘/媒体键接口；或接口被系统驱动独占、普通方式打不开。",
     user: "这只设备的按键或声音走厂商自己的 USB 接口，普通方式读不到，需要协助适配。",
     userTry: [
       "拔插接收器，换一个 USB 口，再点「重新扫描」。",
@@ -304,8 +399,7 @@ export const BOUNDARIES: Record<BoundaryCase, Boundary> = {
       "找公开资料：同芯片方案的开源驱动、Linux 内核 quirk、论坛抓包。",
     ],
     deliver: "接口与端点清单、谁占用接口、最小可复现的读取或命令样本、读取端方案和回放测试。",
-    caution:
-      "替换驱动、接管设备都会让原功能暂时失效，必须先征得用户同意，只改目标接口，并写清恢复方法。",
+    caution: "替换驱动、接管设备都会让原功能暂时失效，必须先征得用户同意，只改目标接口，并写清恢复方法。",
   },
   vendor_page: {
     title: "厂商私有报告",
@@ -327,8 +421,7 @@ export const BOUNDARIES: Record<BoundaryCase, Boundary> = {
       "搜公开研究和同型号抓包（FIBER0D 用过公开的同型号抓包做离线对照）。",
       "厂商 App 或库只用于本机对照线索，不分发、不打包。",
     ],
-    deliver:
-      "按键/报告对照表、解析规则（参考 v1/crates/core/src/protocols.rs 与 hid_reports.rs）、样本回放测试；语音分段验收结果。",
+    deliver: "按键/报告对照表、解析规则（参考 v1/crates/core/src/protocols.rs 与 hid_reports.rs）、样本回放测试；语音分段验收结果。",
     caution: "采集只针对目标设备和约定时段，原始音频和抓包留在本机，不上传。",
   },
   gatt_only: {
@@ -352,8 +445,7 @@ export const BOUNDARIES: Record<BoundaryCase, Boundary> = {
   },
   system_control: {
     title: "电源/睡眠类按键",
-    signs:
-      "设备声明了系统控制集合（Generic Desktop 0x80：电源、睡眠、唤醒），或某颗键按下后没有任何 HID 输出。",
+    signs: "设备声明了系统控制集合（Generic Desktop 0x80：电源、睡眠、唤醒），或某颗键按下后没有任何 HID 输出。",
     user: "电源、睡眠这类键通常由系统直接处理，有的只发红外，App 可能读不到或不该拦截。",
     userTry: ["电源、睡眠键由系统直接处理，跳过这颗键，其他键照常学。"],
     proven: [
@@ -390,8 +482,7 @@ export const BOUNDARIES: Record<BoundaryCase, Boundary> = {
   },
   voice_private: {
     title: "遥控器私有语音通道",
-    signs:
-      "系统声音输入列表里找不到这只遥控器的麦克风（它不是标准 USB Audio / 蓝牙 HFP 麦克风），语音通过厂商私有 USB 接口或 BLE GATT 特征回传。",
+    signs: "系统声音输入列表里找不到这只遥控器的麦克风（它不是标准 USB Audio / 蓝牙 HFP 麦克风），语音通过厂商私有 USB 接口或 BLE GATT 特征回传。",
     user: "当前软件内置配套 0416:0602、BLE FIBER0D、ATV Voice 与 HID mSBC（如 2717:32B8）的私有收音，连接时按服务与报告结构自动识别。其他遥控器推荐先用「用电脑麦克风」；要接入这只遥控器自带的私有麦克风，需要先采样分析控制命令、分片格式与编码。",
     userTry: ["先用电脑麦克风：在「语音设置」选「用电脑麦克风」。"],
     proven: [
@@ -404,14 +495,130 @@ export const BOUNDARIES: Record<BoundaryCase, Boundary> = {
       "如系统完全没有音频输入设备，先看 USB 接口列表（厂商自定义 HID 页 >= 0xFF00 / 独立端点）或蓝牙 GATT 服务特征（如 0x1812 / 厂商 UUID）。",
       "对照按下和松开语音键时的原始报文，依次确认：启动/停止控制命令 → 音频包序号与帧长 → 音频编码（常见 mSBC / ADPCM / G.722.1 / Opus）→ 解码成 WAV 验证人声清晰 → 再接入虚拟麦克风实时链路。",
     ],
-    deliver:
-      "语音控制命令与音频分片对照表、离线解码 WAV 验证结果、以及接入 v1 语音协议（crates/core/src/protocols.rs）的方案。",
+    deliver: "语音控制命令与音频分片对照表、离线解码 WAV 验证结果、以及接入 v1 语音协议（crates/core/src/protocols.rs）的方案。",
     caution: "采样仅针对目标设备与指定录音时段，原始音频与抓包留在用户本机，严禁上传。",
   },
 };
 
-/** What helps at each failing step, beyond the on-screen hint. */
-export const STEP_HELP: Partial<Record<string, [string, string[]]>> = {
+const BOUNDARIES_EN: Record<BoundaryCase, Boundary> = {
+  private_usb: {
+    title: "Proprietary USB Interface",
+    signs: "Device appears on USB, but exposes no readable keyboard/consumer HID interface, or is claimed exclusively by an OS driver.",
+    user: "This device sends keys or audio over a proprietary USB interface and needs protocol adaptation.",
+    userTry: [
+      "Unplug and replug the receiver into another USB port, then click Rescan.",
+      "On Windows, select it and click Let App Take Over Receiver to try again.",
+    ],
+    proven: [
+      "Receiver 0416:0602: all 5 interfaces report HID class, while Interface 3 uses 0x84/0x82 interrupt IN and 0x05/0x03 OUT; inspect endpoints separately from interface class.",
+      "OS HID driver exclusivity: macOS uses a privileged helper; Windows uses built-in winusb.inf takeover on Interface 3/4.",
+      "HID SetReport returned OK without replies; bulk/interrupt OUT produced replies for the minimal voice flow (01 82 01 00, 01 08 01 00, 01 01 01 00, keepalive 01 0a 54 45).",
+      "Windows Raw Input drops the # key (usage 0xCC); reading Interface 4 via WinUSB restores it.",
+      "On macOS, detach the kernel HID driver once without calling set_configuration/reset or reconnect loops.",
+    ],
+    try: [
+      "Inspect USB device & configuration descriptors for each interface's class, endpoint addresses, directions, and transfer types.",
+      "Check which driver owns the interface (ioreg on macOS, Device Manager on Windows) before deciding on takeover.",
+      "Capture USB traffic on a working host (usbmon/adb) if available to compare command sequences.",
+      "Test both HID SetReport and bulk/interrupt OUT.",
+    ],
+    deliver: "Interface/endpoint inventory, current driver owner, minimal reproducible read/command samples, and replay tests.",
+    caution: "Replacing drivers temporarily disables default OS handling — always get explicit user consent and document restoration.",
+  },
+  vendor_page: {
+    title: "Vendor-Defined HID Reports",
+    signs: "Device declares vendor-defined usage pages (>= 0xFF00) or sends keys/voice under custom Report IDs.",
+    user: "This device uses a custom vendor report format and needs packet sampling before parser rules can be added.",
+    userTry: [
+      "Unplug/replug and click Rescan to rule out a transient read failure.",
+      "An AI assistant can guide you step-by-step to sample the raw report format.",
+    ],
+    proven: [
+      "0416:0602: 01 82 03 voice request, 01 86 status, 01 81 audio (40-byte G.722.1 frames @ 50 fps).",
+      "FIBER0D BLE remote: F8 voice key, FB write toggle, FC audio notifications (3 fragments per frame, tail frame after release).",
+    ],
+    try: [
+      "Listen read-only to all reports from the target device while logging button press timestamps.",
+      "Press the same key repeatedly and different keys once to isolate Report ID, prefix, sequence, and length bytes.",
+      "Infer audio codec from frame length & rate, testing existing decoders (G.722.1, IMA-ADPCM, mSBC) first.",
+    ],
+    deliver: "Key/report mapping table, parser rules (`v1/crates/core/src/protocols.rs` / `hid_reports.rs`), and replay tests.",
+    caution: "Limit sampling strictly to the target device and session; keep raw audio and captures local.",
+  },
+  gatt_only: {
+    title: "GATT-Only Bluetooth Remote",
+    signs: "System Bluetooth shows connected, yet no usable HID keyboard appears (common on BLE TV-box remotes).",
+    user: "This BLE remote cannot work as a standard keyboard over built-in Bluetooth. Plug in a generic external USB Bluetooth dongle and connect via External USB Bluetooth Dongle Direct.",
+    userTry: ["Plug in a generic external USB Bluetooth dongle to connect directly without affecting built-in Bluetooth."],
+    proven: [
+      "FIBER0D fails with Code 10 under Windows built-in Bluetooth due to a non-standard HID report map; works reliably via external USB dongle (e.g. 0BDA:8771).",
+      "Reads 0x180A Device Info and 0x1812 HID Report Map (0x2A4B), subscribing to key and voice notifications.",
+    ],
+    try: [
+      "Inspect GATT services & characteristics (0x1812 HID, 0x180A DIS, custom UUIDs) using nRF Connect.",
+      "Use external USB Bluetooth dongle + user-space BLE stack (`v1/crates/ble-hci-direct`).",
+      "Check SMP pairing encryption and connection parameters if links drop quickly.",
+    ],
+    deliver: "GATT service/characteristic list, Report Map, notification samples, and connection stability log.",
+    caution: "Back up drivers before switching an external dongle; never modify built-in computer Bluetooth drivers.",
+  },
+  system_control: {
+    title: "Power / Sleep Control Keys",
+    signs: "Device declares Generic Desktop System Control (0x80) or a key produces no HID report at all.",
+    user: "Power and Sleep buttons are usually handled directly by the OS or sent only over IR and may not be interceptable.",
+    userTry: ["Skip Power/Sleep keys and learn all other buttons normally."],
+    proven: [
+      "FIBER0D's red Power button sends Keyboard Page usage 102 and works normally; its TV button emits no HID output.",
+      "0416:0602 Power/TV buttons are intentionally reserved.",
+    ],
+    try: [
+      "Monitor all HID pages read-only to verify whether a key sends Keyboard Power (102), System Control, or nothing (IR-only).",
+    ],
+    deliver: "Observed reports per key and whether the key triggers OS power behavior.",
+    caution: "Do not intercept or alter system power behavior just to remap a Power button.",
+  },
+  gamepad_buttons: {
+    title: "Gamepad Button Page",
+    signs: "Device exposes Gamepad/Joystick collections or sends keys on HID Button Page (Usage Page 9).",
+    user: "This device reports buttons as a gamepad; current builds focus on keyboard and media pages.",
+    userTry: ["If the remote can switch between Keyboard Mode and Gamepad Mode, switch to Keyboard Mode and click Rescan."],
+    proven: [
+      "macOS callback accepts `hid:9:<n>`, though device enumeration currently filters for keyboard and consumer pages.",
+    ],
+    try: [
+      "Inspect the HID report descriptor for button count, hat switch, and paired press/release behavior.",
+      "Extend device enumeration and add replay tests for Button Page inputs.",
+    ],
+    deliver: "Report descriptor, button mapping table, reader changes, and replay tests.",
+    caution: "Confirm reading does not conflict with active games or OS gamepad services.",
+  },
+  voice_private: {
+    title: "Proprietary Remote Voice Channel",
+    signs: "Remote microphone does not appear in OS sound inputs; voice is sent via proprietary USB or BLE GATT packets.",
+    user: "Built-in decoding currently covers 0416:0602, BLE FIBER0D, ATV Voice, and HID mSBC (e.g., 2717:32B8). For other remotes, use Computer Microphone or sample the voice protocol for adaptation.",
+    userTry: ["Use Computer Microphone in Voice Settings for immediate dictation."],
+    proven: [
+      "0416:0602 (USB 2.4G): Interface 3 control + 40-byte G.722.1 audio frames @ 50 fps.",
+      "FIBER0D (BLE): GATT F8/FB/FC characteristics reassembled 3 notifications per frame.",
+      "2717:32B8 (BLE): HID report 5 start/stop + mSBC 60-byte frames split across reports 6/7/8 at 7.5 ms connection interval.",
+    ],
+    try: [
+      "Check OS Sound Input first — if the remote appears as a standard mic, select it directly with Computer Microphone mode.",
+      "Otherwise inspect USB vendor interfaces or BLE GATT characteristics around voice-key press/release to identify start/stop commands, framing, and codec.",
+    ],
+    deliver: "Control command & audio framing table, offline WAV decode check, and protocol integration plan (`crates/core/src/protocols.rs`).",
+    caution: "Keep all raw audio and captures strictly on the user's machine.",
+  },
+};
+
+export const BOUNDARIES: Record<BoundaryCase, Boundary> = new Proxy(BOUNDARIES_ZH, {
+  get(target, prop: string) {
+    const src = tr("zh", "en") === "en" ? BOUNDARIES_EN : target;
+    return src[prop as BoundaryCase];
+  },
+}) as Record<BoundaryCase, Boundary>;
+
+const STEP_HELP_ZH: Partial<Record<string, [string, string[]]>> = {
   not_visible: [
     "系统已连接但 App 列表里没有这只设备",
     [
@@ -477,7 +684,79 @@ export const STEP_HELP: Partial<Record<string, [string, string[]]>> = {
   ],
 };
 
-/** Name the boundary an unlisted device falls into, or "" when unclear (v0.3.1 `classify`). */
+const STEP_HELP_EN: Partial<Record<string, [string, string[]]>> = {
+  not_visible: [
+    "Connected in OS, but missing from app device list",
+    [
+      "Check permissions first (macOS Input Monitoring; Windows Device Manager).",
+      "Select the device under \"Device not listed?\" below so the app can classify its boundary.",
+    ],
+  ],
+  no_signal: [
+    "Device selected, but key presses emit no signal",
+    [
+      "Try a digit or arrow key; verify no other app has exclusive access.",
+      "On Windows, a WinUSB-taken-over 0416:0602 receiver can only be read by one running instance.",
+      "If multiple similarly named interfaces appear, test each one.",
+    ],
+  ],
+  down_only: [
+    "Received key-down only, no key-up",
+    [
+      "Try another button; some special keys only send a pulse.",
+      "If every key behaves this way, the reader may need a timed release fallback.",
+    ],
+  ],
+  missing_release: [
+    "Key-down arrived without a release event",
+    ["Try another key to see if it's key-specific.", "Monitor raw reports to check if release uses another report/interface."],
+  ],
+  multiple_keys: [
+    "One key press emitted multiple signals",
+    [
+      "Confirm only one button was pressed; some voice/special keys emit both HID and vendor reports.",
+      "If deterministic, pick one canonical trigger in the learning rules.",
+    ],
+  ],
+  duplicate_key: [
+    "Two physical buttons produced the same trigger code",
+    [
+      "Compare raw HID reports; identical payloads cannot be distinguished.",
+      "If raw reports differ, add normalization rules in `v1/crates/core/src/hid_reports.rs`.",
+    ],
+  ],
+  open_failed: [
+    "Device found, but key interface failed to open",
+    [
+      "macOS: verify Input Monitoring and check for exclusive capture holders.",
+      "Windows: check if the interface driver was switched to WinUSB (WinUSB interfaces bypass Raw Input).",
+    ],
+  ],
+  enumeration_failed: ["Could not enumerate system devices", ["Rescan; if it keeps failing, record OS version and exact error."]],
+  native_audio_not_available: [
+    "Remote microphone not visible in OS / speech app",
+    [
+      "Confirm whether Computer Microphone mode is acceptable (zero drivers needed).",
+      "To decode the remote's own mic, follow the Proprietary Remote Voice Channel checklist below.",
+    ],
+  ],
+  shortcut_sent: [
+    "Dictation shortcut sent, but no text appeared",
+    [
+      "Verify the trigger shortcut and trigger mode match your speech app exactly.",
+      "On Windows, ensure the foreground window is not elevated (UIPI) and avoid IMEs that block synthetic keys.",
+      "Verify the speech app is listening on the active microphone.",
+    ],
+  ],
+};
+
+export const STEP_HELP: Partial<Record<string, [string, string[]]>> = new Proxy(STEP_HELP_ZH, {
+  get(target, prop: string) {
+    const src = tr("zh", "en") === "en" ? STEP_HELP_EN : target;
+    return src[prop];
+  },
+});
+
 export function classify(
   dev: Pick<UnlistedDevice, "collections" | "pages"> & Partial<Pick<UnlistedDevice, "rejected_by_system">>
 ): BoundaryCase | "" {
@@ -497,25 +776,45 @@ export function classify(
   return "";
 }
 
-/** Plain-language access level for a device the readers skipped. */
 export function unlistedAccessText(
   kase: BoundaryCase | "",
   opts: { takeover?: boolean; dongle?: boolean; platform: string }
 ): string {
   if (opts.takeover) {
-    return `${accessHeading("one_click")}：点下方「让 App 接管这个接收器」，App 就能自己读它的按键。`;
+    return tf(
+      "{head}：点下方「让 App 接管这个接收器」，App 就能自己读它的按键。",
+      "{head}: Click \"Let App Take Over Receiver\" below so the app can read its keys.",
+      { head: accessHeading("one_click") }
+    );
   }
   if (kase === "gatt_only") {
     return opts.dongle
-      ? `${accessHeading("one_click")}：电脑自带蓝牙读不了这类电视盒遥控器的按键。插一只普通外接 USB 蓝牙棒，让遥控器直连 App，不影响电脑自带蓝牙。`
-      : `${accessHeading("unsupported")}：电脑自带蓝牙读不了这类电视盒遥控器的按键。插一只普通外接 USB 蓝牙棒后可在本窗口直连。\n点「复制给 AI 的求助」，AI 可以帮你看还有没有别的办法。`;
+      ? tf(
+          "{head}：电脑自带蓝牙读不了这类电视盒遥控器的按键。插一只普通外接 USB 蓝牙棒，让遥控器直连 App，不影响电脑自带蓝牙。",
+          "{head}: Built-in Bluetooth cannot read keys from this BLE TV-box remote. Plug in an external USB Bluetooth dongle to connect directly without affecting built-in Bluetooth.",
+          { head: accessHeading("one_click") }
+        )
+      : tf(
+          "{head}：电脑自带蓝牙读不了这类电视盒遥控器的按键。插一只普通外接 USB 蓝牙棒后可在本窗口直连。\n点「复制给 AI 的求助」，AI 可以帮你看还有没有别的办法。",
+          "{head}: Built-in Bluetooth cannot read keys from this BLE TV-box remote. Plug in an external USB Bluetooth dongle to connect directly here.\nClick Copy Help Request for AI to explore other options.",
+          { head: accessHeading("unsupported") }
+        );
   }
-  const head = `${accessHeading("unsupported")}：`;
-  const ask = "点「复制给 AI 的求助」，AI 会按这类问题以往的做法一步步带你排查。";
-  if (!kase) return `${head}没能从系统信息判断它是哪类设备。\n${ask}`;
+  const head = `${accessHeading("unsupported")}${tr("：", ": ")}`;
+  const ask = tr(
+    "点「复制给 AI 的求助」，AI 会按这类问题以往的做法一步步带你排查。",
+    "Click Copy Help Request for AI for guided step-by-step troubleshooting."
+  );
+  if (!kase) {
+    return `${head}${tr("没能从系统信息判断它是哪类设备。", "Could not determine this device's category from OS metadata.")}\n${ask}`;
+  }
   const info = BOUNDARIES[kase];
   const tries = info.userTry.map((item) => `\n· ${item}`).join("");
-  return `${head}可能是「${info.title}」。${info.user}\n可以试试：${tries}\n${ask}`;
+  return tf(
+    "{head}可能是「{title}」。{user}\n可以试试：{tries}\n{ask}",
+    "{head}Likely \"{title}\". {user}\nThings to try:{tries}\n{ask}",
+    { head, title: info.title, user: info.user, tries, ask }
+  );
 }
 
 /** Plain-text request to paste into any AI assistant. No serials, paths or key logs. */
@@ -523,7 +822,6 @@ export function aiRequest(opts: {
   version: string;
   step: string;
   kase?: BoundaryCase | "";
-  /** Which of the four kinds the remote is (v1/docs/REMOTE-TYPES.md), when known. */
   kind?: RemoteKind | null;
   device?: {
     transport: string;
@@ -533,46 +831,79 @@ export function aiRequest(opts: {
   } | null;
   diagnostics?: string;
 }): string {
-  const lines: string[] = [
-    `我在用 10RemoteHub（${opts.version}，开源遥控器映射软件）添加一只遥控器，卡住了，请协助判断和适配。`,
-    `如有本地仓库，请优先阅读工作区 v1/SKILL.md（第 4 节判断遥控器类型、第 5 节逐步找出卡在哪一步）与 v1/docs/REMOTE-TYPES.md；若在线读取 ${SKILL_URL} 为旧版本，请以下方附带的阶段说明与事实为准。`,
-    "规则：每次只给我一个能当场核对的步骤；不要让我关闭系统安全保护；替换驱动或抓取原始报文前先说明影响并征得我同意，只针对这只设备；原始音频和抓包留在我本机。",
-    "",
-  ];
+  const isEn = tr("zh", "en") === "en";
+  const lines: string[] = isEn
+    ? [
+        `I'm using 10RemoteHub (${opts.version}, open-source remote mapper) to add a remote and got stuck. Please help classify and troubleshoot it.`,
+        `If you have the local repo, read v1/SKILL.en.md (Section 4 to classify the remote, Section 5 for step-by-step checks) and v1/docs/REMOTE-TYPES.en.md; online reference: ${SKILL_EN_URL}.`,
+        "Rules: give me only one verifiable step at a time; never ask me to disable OS security; explain impact and ask consent before driver changes or packet captures; keep raw audio and captures local.",
+        "",
+      ]
+    : [
+        `我在用 10RemoteHub（${opts.version}，开源遥控器映射软件）添加一只遥控器，卡住了，请协助判断和适配。`,
+        `如有本地仓库，请优先阅读工作区 v1/SKILL.md（第 4 节判断遥控器类型、第 5 节逐步找出卡在哪一步）与 v1/docs/REMOTE-TYPES.md；若在线读取 ${SKILL_URL} 为旧版本，请以下方附带的阶段说明与事实为准。`,
+        "规则：每次只给我一个能当场核对的步骤；不要让我关闭系统安全保护；替换驱动或抓取原始报文前先说明影响并征得我同意，只针对这只设备；原始音频和抓包留在我本机。",
+        "",
+      ];
   if (opts.kind) {
     const k = REMOTE_KINDS[opts.kind];
-    lines.push(`遥控器类型：第 ${k.n} 类「${k.title}」（我们实测过的同类：${k.examples}）`, "");
+    lines.push(
+      tf(
+        "遥控器类型：第 {n} 类「{title}」（我们实测过的同类：{examples}）",
+        "Remote Category: Category {n} — {title} (verified similar: {examples})",
+        { n: k.n, title: k.title, examples: k.examples }
+      ),
+      ""
+    );
   }
   const help = STEP_HELP[opts.step];
   if (help) {
     const [title, hints] = help;
-    lines.push(`卡在哪一步：${title}`, ...hints.map((h) => `- ${h}`), "");
+    lines.push(
+      tf("卡在哪一步：{title}", "Stuck at step: {title}", { title }),
+      ...hints.map((h) => `- ${h}`),
+      ""
+    );
   }
   if (opts.device) {
     lines.push(
-      `设备：${opts.device.transport || "未知连接"} ${hex4(opts.device.vendor)}:${hex4(opts.device.product)}`
+      tf("设备：{transport} {vid}:{pid}", "Device: {transport} {vid}:{pid}", {
+        transport: opts.device.transport ? displayTransport(opts.device.transport) : tr("未知连接", "Unknown"),
+        vid: hex4(opts.device.vendor),
+        pid: hex4(opts.device.product),
+      })
     );
     const cols = [...(opts.device.collections ?? [])]
       .sort((a, b) => a[0] - b[0] || a[1] - b[1])
-      .map(([p, u]) => `页 0x${p.toString(16).toUpperCase()} 用法 0x${u.toString(16).toUpperCase()}`)
+      .map(([p, u]) =>
+        tf("页 0x{p} 用法 0x{u}", "Page 0x{p} Usage 0x{u}", {
+          p: p.toString(16).toUpperCase(),
+          u: u.toString(16).toUpperCase(),
+        })
+      )
       .join(", ");
-    if (cols) lines.push(`系统报告的顶层集合：${cols}`);
+    if (cols) lines.push(tf("系统报告的顶层集合：{cols}", "OS-reported top-level collections: {cols}", { cols }));
     lines.push("");
   }
   if (opts.kase) {
     const info = BOUNDARIES[opts.kase];
     lines.push(
-      `初步判断：${info.title}。判断依据：${info.signs}`,
-      "这个项目以往的做法（可借鉴，不是固定答案）：",
+      tf("初步判断：{title}。判断依据：{signs}", "Initial classification: {title}. Signs: {signs}", {
+        title: info.title,
+        signs: info.signs,
+      }),
+      tr("这个项目以往的做法（可借鉴，不是固定答案）：", "Prior approaches in this project (reference, not rigid recipes):"),
       ...info.proven.map((p) => `- ${p}`),
-      "可以尝试的方向：",
+      tr("可以尝试的方向：", "Directions to try:"),
       ...info.try.map((t) => `- ${t}`),
-      `希望得到：${info.deliver}`,
-      `注意：${info.caution}`,
+      tf("希望得到：{deliver}", "Desired output: {deliver}", { deliver: info.deliver }),
+      tf("注意：{caution}", "Caution: {caution}", { caution: info.caution }),
       ""
     );
   }
-  if (opts.diagnostics) lines.push("App 生成的脱敏接入诊断：", opts.diagnostics);
+  if (opts.diagnostics) {
+    lines.push(tr("App 生成的脱敏接入诊断：", "Redacted diagnostics from the app:"), opts.diagnostics);
+  }
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
@@ -580,9 +911,7 @@ export function aiRequest(opts: {
 
 export interface ProbeState {
   step: ProbeStep;
-  /** Distinct triggers pressed in this attempt. */
   downs: string[];
-  /** Trigger of the confirmed press/release pair. */
   confirmed?: string;
   firstDownAt?: number;
 }
@@ -594,7 +923,6 @@ export function probeStart(): ProbeState {
   return { step: "waiting", downs: [] };
 }
 
-/** Feed one learn-mode key edge; `bound` lists triggers already learned on this remote. */
 export function probeOnKey(
   state: ProbeState,
   ev: { trigger: string; down: boolean },
@@ -620,7 +948,6 @@ export function probeOnKey(
   return { ...state, step: "confirmed", confirmed: ev.trigger };
 }
 
-/** Advance timeouts: missing release after a press, or no signal at all. */
 export function probeOnTick(state: ProbeState, startedAt: number, now: number): ProbeState {
   if (state.step === "down_only" && state.firstDownAt !== undefined) {
     if (now - state.firstDownAt >= PROBE_MISSING_RELEASE_MS) return { ...state, step: "missing_release" };

@@ -60,6 +60,47 @@ pub struct WinLearnFilter {
     pub target_pair: Option<(u16, u16)>,
 }
 
+/// Diff currently held `hid:12:*` consumer triggers on one device against the active Consumer
+/// Control (Page 0x0C) usages decoded from the latest HID report (via `HidP_GetUsages` or raw
+/// fallback). Supports indexed array reports (such as original `18D1:9450` / `0x0110`), bitfield
+/// reports, and simultaneous multi-key presses without corrupting usage codes.
+pub fn diff_consumer_usages(
+    prev_held: &std::collections::HashSet<String>,
+    active_usages: &[u16],
+) -> (Vec<String>, Vec<String>) {
+    let mut next = std::collections::BTreeSet::new();
+    for &u in active_usages {
+        if u != 0 {
+            next.insert(format!("hid:12:{u}"));
+        }
+    }
+    let mut released: Vec<String> = prev_held
+        .iter()
+        .filter(|t| t.starts_with("hid:12:") && !next.contains(*t))
+        .cloned()
+        .collect();
+    released.sort();
+    let pressed: Vec<String> = next
+        .into_iter()
+        .filter(|t| !prev_held.contains(t))
+        .collect();
+    (pressed, released)
+}
+
+/// Fallback 16-bit Consumer usage extractor when `HidP_GetUsages` preparsed data is unavailable.
+pub fn fallback_consumer_usages(report: &[u8]) -> Option<Vec<u16>> {
+    let usage = match report.len() {
+        2 => u16::from_le_bytes([report[0], report[1]]),
+        3 => u16::from_le_bytes([report[1], report[2]]),
+        _ => return None,
+    };
+    if usage == 0 {
+        Some(Vec::new())
+    } else {
+        Some(vec![usage])
+    }
+}
+
 /// Read-only enumeration of Windows USB & Bluetooth HID devices via `GetRawInputDeviceList`.
 pub fn enumerate_win_hid_devices() -> Vec<DetectedDevice> {
     #[cfg(target_os = "windows")]
@@ -202,8 +243,8 @@ mod native {
     use windows_sys::Win32::UI::Input::{
         GetRawInputData, GetRawInputDeviceInfoW, GetRawInputDeviceList, HRAWINPUT, RAWINPUT,
         RAWINPUTDEVICE, RAWINPUTDEVICELIST, RAWINPUTHEADER, RID_INPUT, RIDEV_DEVNOTIFY,
-        RIDEV_INPUTSINK, RIDEV_REMOVE, RIDI_DEVICENAME, RIM_TYPEHID, RIM_TYPEKEYBOARD,
-        RegisterRawInputDevices,
+        RIDEV_INPUTSINK, RIDEV_REMOVE, RIDI_DEVICENAME, RIDI_PREPARSEDDATA, RIM_TYPEHID,
+        RIM_TYPEKEYBOARD, RegisterRawInputDevices,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
@@ -214,6 +255,91 @@ mod native {
     };
 
     const LLKHF_UP_BIT: u32 = 0x80;
+    const HIDP_INPUT: u32 = 0;
+    const HIDP_STATUS_SUCCESS: i32 = 0x0011_0000;
+    const HIDP_STATUS_USAGE_NOT_FOUND: i32 = 0xC011_0004_u32 as i32;
+    const HIDP_STATUS_INCOMPATIBLE_REPORT_ID: i32 = 0xC011_000A_u32 as i32;
+    const USAGE_PAGE_CONSUMER: u16 = 0x000C;
+
+    enum ConsumerDecode {
+        Usages(Vec<u16>),
+        Ignore,
+        Fallback,
+    }
+
+    #[link(name = "hid")]
+    unsafe extern "system" {
+        fn HidP_GetUsages(
+            report_type: u32,
+            usage_page: u16,
+            link_collection: u16,
+            usage_list: *mut u16,
+            usage_length: *mut u32,
+            preparsed_data: *const std::ffi::c_void,
+            report: *mut i8,
+            report_length: u32,
+        ) -> i32;
+    }
+
+    fn preparsed_data_for_handle(handle: HANDLE) -> Option<Vec<u8>> {
+        if handle.is_null() {
+            return None;
+        }
+        unsafe {
+            let mut bytes = 0u32;
+            let rc =
+                GetRawInputDeviceInfoW(handle, RIDI_PREPARSEDDATA, ptr::null_mut(), &mut bytes);
+            if rc == u32::MAX || bytes == 0 || bytes > 64 * 1024 {
+                return None;
+            }
+            let mut buf = vec![0u8; bytes as usize];
+            let got = GetRawInputDeviceInfoW(
+                handle,
+                RIDI_PREPARSEDDATA,
+                buf.as_mut_ptr().cast(),
+                &mut bytes,
+            );
+            if got == u32::MAX {
+                return None;
+            }
+            buf.truncate(got as usize);
+            Some(buf)
+        }
+    }
+
+    fn decode_consumer_usages_with_preparsed(
+        preparsed: &[u8],
+        report: &[u8],
+    ) -> ConsumerDecode {
+        if preparsed.is_empty() || report.is_empty() {
+            return ConsumerDecode::Fallback;
+        }
+        let mut usages = [0u16; 32];
+        let mut len = usages.len() as u32;
+        let mut rep_copy = report.to_vec();
+        let status = unsafe {
+            HidP_GetUsages(
+                HIDP_INPUT,
+                USAGE_PAGE_CONSUMER,
+                0,
+                usages.as_mut_ptr(),
+                &mut len,
+                preparsed.as_ptr().cast(),
+                rep_copy.as_mut_ptr().cast(),
+                rep_copy.len() as u32,
+            )
+        };
+        if status == HIDP_STATUS_SUCCESS {
+            let count = (len as usize).min(usages.len());
+            ConsumerDecode::Usages(usages[..count].to_vec())
+        } else if status == HIDP_STATUS_INCOMPATIBLE_REPORT_ID
+            || status == HIDP_STATUS_USAGE_NOT_FOUND
+        {
+            ConsumerDecode::Ignore
+        } else {
+            ConsumerDecode::Fallback
+        }
+    }
 
     fn device_name_for_handle(handle: HANDLE) -> Option<String> {
         if handle.is_null() {
@@ -572,6 +698,7 @@ mod native {
         suppression: Arc<Mutex<SuppressionFilter>>,
         on_event: Arc<dyn Fn(SourceEvent) + Send + Sync>,
         device_cache: HashMap<isize, Option<WinRawDeviceInfo>>,
+        preparsed_cache: HashMap<isize, Option<Vec<u8>>>,
         held_keys: HashMap<isize, HashSet<String>>,
         last_ready: bool,
     }
@@ -600,6 +727,16 @@ mod native {
                     info.vendor_id_source,
                 )
             })
+        }
+
+        fn lookup_preparsed(&mut self, handle: HANDLE) -> Option<Vec<u8>> {
+            let key = handle as isize;
+            if let Some(cached) = self.preparsed_cache.get(&key) {
+                return cached.clone();
+            }
+            let data = preparsed_data_for_handle(handle);
+            self.preparsed_cache.insert(key, data.clone());
+            data
         }
 
         fn lookup_device(&mut self, handle: HANDLE) -> Option<WinRawDeviceInfo> {
@@ -836,9 +973,15 @@ mod native {
                         let count = u32::from_le_bytes(buf[offset + 4..offset + 8].try_into().unwrap()) as usize;
                         let data_start = offset + 8;
                         if width > 0 && count > 0 && data_start + width * count <= buf.len() {
+                            let preparsed = self.lookup_preparsed(hdev);
                             for i in 0..count {
                                 let rep = &buf[data_start + i * width..data_start + (i + 1) * width];
-                                self.handle_consumer_report(hdev as isize, dev_info.as_ref(), rep);
+                                self.handle_consumer_report(
+                                    hdev as isize,
+                                    dev_info.as_ref(),
+                                    preparsed.as_deref(),
+                                    rep,
+                                );
                             }
                         }
                     }
@@ -850,16 +993,22 @@ mod native {
             &mut self,
             hdev_key: isize,
             dev_info: Option<&WinRawDeviceInfo>,
+            preparsed: Option<&[u8]>,
             report: &[u8],
         ) {
-            // Standard 2- or 3-byte HID Consumer Control report: [report_id?, usage_lo, usage_hi]
-            let usage_opt = match report.len() {
-                2 => Some(u16::from_le_bytes([report[0], report[1]])),
-                3 => Some(u16::from_le_bytes([report[1], report[2]])),
-                _ => None,
-            };
-            let Some(usage) = usage_opt else {
-                return;
+            // Prefer Windows `HidP_GetUsages` using the device's actual HID Report Descriptor
+            // (correctly decodes indexed array reports like original 18D1:9450 / 0x0110, bitfields,
+            // and multi-key chords). Non-Consumer report IDs on the same device are ignored rather
+            // than misread as raw Consumer usage codes.
+            let active_usages = match preparsed.map(|pp| decode_consumer_usages_with_preparsed(pp, report)) {
+                Some(ConsumerDecode::Usages(u)) => u,
+                Some(ConsumerDecode::Ignore) => return,
+                Some(ConsumerDecode::Fallback) | None => {
+                    let Some(u) = fallback_consumer_usages(report) else {
+                        return;
+                    };
+                    u
+                }
             };
             let now_ms = self.now_ms();
             let (vid, pid, hid_transport) = match dev_info {
@@ -869,58 +1018,51 @@ mod native {
                 None => (0, 0, "os_hid"),
             };
             let hex = RawKeyPacket::bytes_to_hex(report);
-            if usage == 0 {
-                // Release all currently held hid:12:* triggers on this device (suppressing logical
-                // key-up for triggers still held by another accepted physical device, R8-08).
-                let to_release: Vec<String> = self
-                    .held_keys
-                    .get(&hdev_key)
-                    .map(|held| {
-                        held.iter()
-                            .filter(|t| t.starts_with("hid:12:"))
-                            .cloned()
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                for trigger in to_release {
-                    if let Some(held) = self.held_keys.get_mut(&hdev_key) {
-                        held.remove(&trigger);
-                    }
-                    let still_held_elsewhere = self
-                        .held_keys
-                        .iter()
-                        .any(|(&other, keys)| other != hdev_key && keys.contains(&trigger));
-                    if still_held_elsewhere {
-                        continue;
-                    }
-                    if let Ok(mut sup) = self.suppression.lock() {
-                        sup.record_raw_consumer(now_ms, &trigger, false, true);
-                    }
-                    let parsed = RawKeyPacket::parse_hid_trigger(&trigger);
-                    (self.on_event)(SourceEvent::Key {
-                        trigger,
-                        down: false,
-                        raw_packet: Some(RawKeyPacket {
-                            source: "captured".to_string(),
-                            transport: hid_transport.to_string(),
-                            vendor: vid,
-                            product: pid,
-                            interface: None,
-                            report_id: (report.len() == 3).then_some(report[0]),
-                            usage_page: parsed.map(|(p, _)| p),
-                            usage: parsed.map(|(_, u)| u),
-                            press_hex: String::new(),
-                            release_hex: hex.clone(),
-                        }),
-                    });
+            let report_id = (report.len() >= 2).then_some(report[0]);
+            let empty = HashSet::new();
+            let prev = self.held_keys.get(&hdev_key).unwrap_or(&empty);
+            let (pressed, released) = diff_consumer_usages(prev, &active_usages);
+
+            for trigger in released {
+                if let Some(held) = self.held_keys.get_mut(&hdev_key) {
+                    held.remove(&trigger);
                 }
-            } else {
-                let trigger = format!("hid:12:{usage}");
+                let still_held_elsewhere = self
+                    .held_keys
+                    .iter()
+                    .any(|(&other, keys)| other != hdev_key && keys.contains(&trigger));
+                if still_held_elsewhere {
+                    continue;
+                }
+                if let Ok(mut sup) = self.suppression.lock() {
+                    sup.record_raw_consumer(now_ms, &trigger, false, true);
+                }
+                let parsed = RawKeyPacket::parse_hid_trigger(&trigger);
+                (self.on_event)(SourceEvent::Key {
+                    trigger,
+                    down: false,
+                    raw_packet: Some(RawKeyPacket {
+                        source: "captured".to_string(),
+                        transport: hid_transport.to_string(),
+                        vendor: vid,
+                        product: pid,
+                        interface: None,
+                        report_id,
+                        usage_page: parsed.map(|(p, _)| p),
+                        usage: parsed.map(|(_, u)| u),
+                        press_hex: String::new(),
+                        release_hex: hex.clone(),
+                    }),
+                });
+            }
+
+            for trigger in pressed {
                 let held = self.held_keys.entry(hdev_key).or_default();
                 if held.insert(trigger.clone()) {
                     if let Ok(mut sup) = self.suppression.lock() {
                         sup.record_raw_consumer(now_ms, &trigger, true, true);
                     }
+                    let parsed = RawKeyPacket::parse_hid_trigger(&trigger);
                     (self.on_event)(SourceEvent::Key {
                         trigger,
                         down: true,
@@ -930,10 +1072,10 @@ mod native {
                             vendor: vid,
                             product: pid,
                             interface: None,
-                            report_id: (report.len() == 3).then_some(report[0]),
-                            usage_page: Some(12),
-                            usage: Some(u32::from(usage)),
-                            press_hex: hex,
+                            report_id,
+                            usage_page: parsed.map(|(p, _)| p),
+                            usage: parsed.map(|(_, u)| u),
+                            press_hex: hex.clone(),
                             release_hex: String::new(),
                         }),
                     });
@@ -947,6 +1089,7 @@ mod native {
                 // GIDC_REMOVAL: cancel pending gestures & release OS-held outputs ONLY for triggers
                 // not still actively held by another accepted device (R5-18, R7-14)!
                 self.device_cache.remove(&hdev);
+                self.preparsed_cache.remove(&hdev);
                 if let Some(held) = self.held_keys.remove(&hdev) {
                     let mut triggers: Vec<String> = held
                         .into_iter()
@@ -1027,9 +1170,16 @@ mod native {
                 if let Ok(mut opt) = cell.try_borrow_mut() {
                     if let Some(st) = opt.as_mut() {
                         hook_handle = st.hook;
-                        // Never swallow anything during learn mode
                         let learning = st.learn_filter.lock().is_ok_and(|g| g.active);
-                        if !learning {
+                        let learning_google = st.learn_filter.lock().is_ok_and(|g| {
+                            g.active
+                                && (g.target_pair == Some((0x18D1, 0x9450))
+                                    || (g.target_pair.is_none()
+                                        && st.accepted_connections.lock().is_ok_and(|conns| {
+                                            conns.iter().any(|c| (c.vendor, c.product) == (0x18D1, 0x9450))
+                                        })))
+                        });
+                        if !learning || learning_google {
                             let classified = st
                                 .suppression
                                 .lock()
@@ -1160,6 +1310,7 @@ mod native {
                     suppression,
                     on_event,
                     device_cache: HashMap::new(),
+                    preparsed_cache: HashMap::new(),
                     held_keys: HashMap::new(),
                     last_ready: false,
                 };
@@ -1212,5 +1363,48 @@ mod native {
             );
             DestroyWindow(hwnd);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn diff_consumer_usages_tracks_multi_key_press_and_release_cleanly() {
+        let mut held = HashSet::new();
+        // Press Lock (414) -> emitted down
+        let (p1, r1) = diff_consumer_usages(&held, &[414]);
+        assert_eq!(p1, vec!["hid:12:414"]);
+        assert!(r1.is_empty());
+        held.extend(p1);
+
+        // Simultaneously hold Lock (414) + press Volume Up (233)
+        let (p2, r2) = diff_consumer_usages(&held, &[414, 233]);
+        assert_eq!(p2, vec!["hid:12:233"]);
+        assert!(r2.is_empty());
+        held.extend(p2);
+
+        // Release Lock (414) while Volume Up (233) stays held
+        let (p3, r3) = diff_consumer_usages(&held, &[233]);
+        assert!(p3.is_empty());
+        assert_eq!(r3, vec!["hid:12:414"]);
+        for r in r3 {
+            held.remove(&r);
+        }
+
+        // Release all
+        let (p4, r4) = diff_consumer_usages(&held, &[]);
+        assert!(p4.is_empty());
+        assert_eq!(r4, vec!["hid:12:233"]);
+    }
+
+    #[test]
+    fn fallback_consumer_usages_handles_two_and_three_byte_reports() {
+        assert_eq!(fallback_consumer_usages(&[0x01, 0xE9, 0x00]), Some(vec![233]));
+        assert_eq!(fallback_consumer_usages(&[0x01, 0x00, 0x00]), Some(vec![]));
+        assert_eq!(fallback_consumer_usages(&[0xE9, 0x00]), Some(vec![233]));
+        assert_eq!(fallback_consumer_usages(&[0x01]), None);
     }
 }

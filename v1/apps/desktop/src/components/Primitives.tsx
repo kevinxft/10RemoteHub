@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useI18n } from "../i18n";
 
 export type Tone = "neutral" | "accent" | "ok" | "warn" | "bad";
 
@@ -57,6 +58,7 @@ export function SegmentedControl<T extends string>({
   const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null);
 
+  const labelsKey = options.map((o) => o.label).join("\0");
   useLayoutEffect(() => {
     const activeEl = itemRefs.current[value];
     const container = containerRef.current;
@@ -65,7 +67,7 @@ export function SegmentedControl<T extends string>({
       return;
     }
     setThumb({ left: activeEl.offsetLeft, width: activeEl.offsetWidth });
-  }, [value, options.length, compact]);
+  }, [value, options.length, compact, labelsKey]);
 
   return (
     <div
@@ -133,19 +135,26 @@ export const LOW_BATTERY_PERCENT = 20;
 
 /** Battery glyph filled to `percent`, plus the number; low levels turn orange. */
 export function BatteryBadge({ percent }: { percent: number }) {
+  const { tf } = useI18n();
   const level = Math.max(0, Math.min(100, Math.round(percent)));
   const low = level <= LOW_BATTERY_PERCENT;
   return (
     <span
       className={`rh-battery ${low ? "is-low" : ""}`}
-      title={low ? `遥控器电量低（${level}%），请及时更换电池或充电` : `遥控器电量 ${level}%`}
+      title={
+        low
+          ? tf("遥控器电量低（{level}%），请及时更换电池或充电", "Low remote battery ({level}%) — replace batteries or recharge soon", { level })
+          : tf("遥控器电量 {level}%", "Remote battery {level}%", { level })
+      }
     >
       <svg className="rh-battery-icon" viewBox="0 0 24 12" aria-hidden="true">
         <rect x="0.75" y="0.75" width="20" height="10.5" rx="2.5" className="rh-battery-shell" />
         <rect x="21.5" y="3.75" width="2" height="4.5" rx="1" className="rh-battery-cap" />
         <rect x="2.5" y="2.5" width={(16.5 * level) / 100} height="7" rx="1.25" className="rh-battery-fill" />
       </svg>
-      <span className="rh-battery-text">{low ? `电量低 ${level}%` : `${level}%`}</span>
+      <span className="rh-battery-text">
+        {low ? tf("电量低 {level}%", "Low {level}%", { level }) : `${level}%`}
+      </span>
     </span>
   );
 }
@@ -275,7 +284,7 @@ export function PromptModal({
   description,
   initialValue,
   placeholder,
-  confirmLabel = "确定",
+  confirmLabel,
   checkboxLabel,
   checkboxDefault = false,
   onCancel,
@@ -286,12 +295,13 @@ export function PromptModal({
   initialValue: string;
   placeholder?: string;
   confirmLabel?: string;
-  /** Optional option shown under the input (e.g. 「复制当前方案的按键映射与应用层」). */
   checkboxLabel?: string;
   checkboxDefault?: boolean;
   onCancel: () => void;
   onConfirm: (value: string, checked: boolean) => void;
 }) {
+  const { tr } = useI18n();
+  const resolvedConfirm = confirmLabel ?? tr("确定", "OK");
   const [val, setVal] = useState(initialValue);
   const [checked, setChecked] = useState(checkboxDefault);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -339,10 +349,10 @@ export function PromptModal({
           <span />
           <div className="rh-modal-footer-right">
             <button type="button" className="rh-btn" onClick={onCancel}>
-              取消
+              {tr("取消", "Cancel")}
             </button>
             <button type="submit" className="rh-btn is-primary" disabled={!val.trim()}>
-              {confirmLabel}
+              {resolvedConfirm}
             </button>
           </div>
         </div>
@@ -354,7 +364,7 @@ export function PromptModal({
 export function ConfirmModal({
   title,
   description,
-  confirmLabel = "确定",
+  confirmLabel,
   secondaryLabel,
   danger = false,
   actionsDisabled = false,
@@ -367,12 +377,13 @@ export function ConfirmModal({
   confirmLabel?: string;
   secondaryLabel?: string;
   danger?: boolean;
-  /** Grey out every button (e.g. the answer window has closed and the app is acting on it). */
   actionsDisabled?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
   onSecondary?: () => void;
 }) {
+  const { tr } = useI18n();
+  const resolvedConfirm = confirmLabel ?? tr("确定", "OK");
   useTopEscape(onCancel, !actionsDisabled);
 
   return (
@@ -386,7 +397,7 @@ export function ConfirmModal({
         </p>
         <div className="rh-modal-footer">
           <button type="button" className="rh-btn" disabled={actionsDisabled} onClick={onCancel}>
-            取消
+            {tr("取消", "Cancel")}
           </button>
           <div className="rh-modal-footer-right">
             {secondaryLabel && onSecondary && (
@@ -400,7 +411,7 @@ export function ConfirmModal({
               disabled={actionsDisabled}
               onClick={onConfirm}
             >
-              {confirmLabel}
+              {resolvedConfirm}
             </button>
           </div>
         </div>
@@ -409,8 +420,23 @@ export function ConfirmModal({
   );
 }
 
-export function NavIcon({ kind }: { kind: "remotes" | "mapping" | "voice" | "settings" }) {
+export function NavIcon({
+  kind,
+}: {
+  kind: "remotes" | "mapping" | "phone" | "voice" | "settings";
+}) {
   switch (kind) {
+    case "phone":
+      return (
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="4" y="1.5" width="8" height="13" rx="2" stroke="currentColor" strokeWidth="1.4" />
+          <rect x="6" y="4.2" width="1.6" height="1.6" fill="currentColor" />
+          <rect x="8.4" y="4.2" width="1.6" height="1.6" fill="currentColor" />
+          <rect x="6" y="6.6" width="1.6" height="1.6" fill="currentColor" />
+          <rect x="8.4" y="6.6" width="1.6" height="1.6" fill="currentColor" />
+          <path d="M6.8 12.2h2.4" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+        </svg>
+      );
     case "remotes":
       return (
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">

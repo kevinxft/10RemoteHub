@@ -2,6 +2,9 @@
 ;
 ; Executed under the single installer UAC elevation:
 ; - NSIS_HOOK_POSTINSTALL:
+;   0. Adds a Windows Firewall inbound allow rule ("10RemoteHub") for 10RemoteHub.exe over TCP
+;      so WeChat / phone QR remote can connect on LAN without getting silently blocked (deleted
+;      first so upgrades never leave duplicate rules; port is closed unless phone remote is on).
 ;   1. Runs 10RemoteHubDriverService (--install-takeover --best-effort) for present
 ;      supported USB receivers (official Microsoft winusb.inf + DeviceInterfaceGUIDs verification).
 ;   2. Runs 10RemoteHubDriverService (--install-vbcable --best-effort) to install the bundled
@@ -16,6 +19,18 @@
 ;   are kept; the 补键组件 is only stopped and NSIS_HOOK_POSTINSTALL starts it again.
 
 !macro NSIS_HOOK_POSTINSTALL
+  DetailPrint "正在设置 Windows 防火墙：允许微信扫码遥控通过局域网连接 10RemoteHub..."
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="10RemoteHub"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="10RemoteHub" dir=in action=allow program="$INSTDIR\10RemoteHub.exe" protocol=TCP profile=any enable=yes'
+  Pop $0
+  StrCmp $0 "0" _rh_firewall_ok _rh_firewall_fail
+  _rh_firewall_ok:
+    DetailPrint "防火墙已放行 10RemoteHub（未开启微信扫码遥控时不占用监听端口）。"
+    Goto _rh_firewall_done
+  _rh_firewall_fail:
+    DetailPrint "防火墙规则暂未加上（代码 $0）。首次开启微信扫码遥控时若系统弹出防火墙提示，请勾选网络并点「允许」。"
+  _rh_firewall_done:
   IfFileExists "$INSTDIR\10RemoteHubDriverService.exe" 0 _rh_skip_postinstall_helpers
     DetailPrint "正在检查并准备遥控器专属接收组件..."
     nsExec::ExecToLog '"$INSTDIR\10RemoteHubDriverService.exe" --install-takeover --vid 0416 --pid 0602 --best-effort'
@@ -64,6 +79,8 @@
 
 !macro NSIS_HOOK_PREUNINSTALL
   DetailPrint "正在恢复系统原驱动并清理组件..."
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="10RemoteHub"'
+  Pop $0
   nsExec::ExecToLog 'sc.exe stop 10RemoteHubDriverService'
   nsExec::ExecToLog 'sc.exe delete 10RemoteHubDriverService'
   IfFileExists "$INSTDIR\10RemoteHubDriverService.exe" 0 _rh_skip_preuninstall_restore

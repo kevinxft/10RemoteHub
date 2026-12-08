@@ -348,6 +348,62 @@ export interface UpdateCheckResult {
   release?: ReleaseInfoData | null;
 }
 
+export interface PhoneRemoteClientInfo {
+  conn_id: number;
+  client_kind: string;
+  peer: string;
+  connected_at_ms: number;
+  authed: boolean;
+}
+
+export interface PhoneRemoteLaunchableApp {
+  id: string;
+  name: string;
+  path: string;
+}
+
+export interface PhoneRemoteModesSummary {
+  custom_count: number;
+  overlay_count: number;
+  updated_at_ms: number;
+}
+
+export interface PhoneRemoteOverview {
+  enabled: boolean;
+  running: boolean;
+  version: string;
+  os: string;
+  hostname: string;
+  host_ip: string;
+  all_ips: string[];
+  port: number;
+  preferred_port: number;
+  preferred_ip?: string | null;
+  token: string;
+  pair_uri: string;
+  qr_svg: string;
+  clients: PhoneRemoteClientInfo[];
+  apps: PhoneRemoteLaunchableApp[];
+  voice_enabled: boolean;
+  voice_ready: boolean;
+  phone_modes?: PhoneRemoteModesSummary | null;
+  pending_import: number;
+  last_error?: string | null;
+  permission_granted: boolean;
+  virtual_mic_installed: boolean;
+}
+
+export interface PhoneRemoteSettingsPatch {
+  preferred_ip?: string;
+  preferred_port?: number;
+  voice_enabled?: boolean;
+}
+
+export interface PhoneModesImportResult {
+  count: number;
+  delivered: number;
+}
+
 export interface UpdateProgressEvent {
   stage: "backing_up" | "downloading" | "verifying" | "ready" | "cancelled" | "error" | string;
   downloaded_bytes: number;

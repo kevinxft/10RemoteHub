@@ -6,6 +6,8 @@
  */
 
 import { useEffect, useState } from "react";
+import { useI18n } from "../i18n";
+import { localizeBackendMessage } from "../i18n/backend";
 import type {
   DownloadedUpdateData,
   ReleaseInfoData,
@@ -57,6 +59,7 @@ export function UpdateModal({
   onOpenReleasePage,
   onClose,
 }: UpdateModalProps) {
+  const { tr, tf } = useI18n();
   const [installing, setInstalling] = useState(false);
 
   // If launching installer reports an error, immediately unlock Retry / Close buttons!
@@ -89,7 +92,7 @@ export function UpdateModal({
       className="rh-modal-backdrop is-top"
       role="dialog"
       aria-modal="true"
-      aria-label="软件更新"
+      aria-label={tr("软件更新", "Software Update")}
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy && !installing) onClose();
       }}
@@ -97,12 +100,14 @@ export function UpdateModal({
       <div className="rh-modal-card rh-update-modal">
         <div className="rh-modal-head">
           <div>
-            <h3 className="rh-modal-title">发现新版本 v{release.version}</h3>
+            <h3 className="rh-modal-title">
+              {tf("发现新版本 v{ver}", "Update Available: v{ver}", { ver: release.version })}
+            </h3>
             <div className="rh-card-caption">{metaParts.join(" · ")}</div>
           </div>
           {!busy && !installing && (
             <button type="button" className="rh-btn is-sm" onClick={onClose}>
-              关闭
+              {tr("关闭", "Close")}
             </button>
           )}
         </div>
@@ -117,7 +122,10 @@ export function UpdateModal({
               ))
             ) : (
               <div className="rh-card-caption">
-                本次更新包含功能改进与稳定性修复，建议升级到最新版本。
+                {tr(
+                  "本次更新包含功能改进与稳定性修复，建议升级到最新版本。",
+                  "This release includes improvements and stability fixes. Updating is recommended."
+                )}
               </div>
             )}
           </div>
@@ -125,15 +133,21 @@ export function UpdateModal({
           {!busy && !downloaded && (
             <div className="rh-flow-box">
               {signatureMissing
-                ? "当前发布源未附带覆盖本平台安装包的官方数字签名，出于安全原因已禁用应用内自动下载；请点击左下角前往官方发布页核对后手动下载。"
-                : "升级前将自动备份你的全部遥控器配置、照片与按键初始报文到本机 backups 目录，并通过官方发布者数字签名与 SHA-256 校验。"}
+                ? tr(
+                    "当前发布源未附带覆盖本平台安装包的官方数字签名，出于安全原因已禁用应用内自动下载；请点击左下角前往官方发布页核对后手动下载。",
+                    "This release does not include a publisher signature for this platform, so in-app auto-download is disabled for safety. Open the Release page to verify and download manually."
+                  )
+                : tr(
+                    "升级前将自动备份你的全部遥控器配置、照片与按键初始报文到本机 backups 目录，并通过官方发布者数字签名与 SHA-256 校验。",
+                    "All remotes, photos, and raw key reports are automatically backed up to your local backups folder before upgrading, and the download is verified via publisher signature and SHA-256."
+                  )}
             </div>
           )}
 
           {busy && progress && (
             <div className="rh-update-progress-box">
               <div className="rh-field-inline">
-                <span className="rh-setting-title">{progress.message}</span>
+                <span className="rh-setting-title">{localizeBackendMessage(progress.message)}</span>
                 <span className="rh-card-caption" style={{ fontVariantNumeric: "tabular-nums" }}>
                   {progress.total_bytes
                     ? `${formatBytes(progress.downloaded_bytes)} / ${formatBytes(progress.total_bytes)} · ${progress.percent}%`
@@ -145,7 +159,7 @@ export function UpdateModal({
               <div
                 className="rh-meter-track"
                 role="progressbar"
-                aria-label="更新下载进度"
+                aria-label={tr("更新下载进度", "Update download progress")}
                 aria-valuenow={progress.percent}
                 aria-valuemin={0}
                 aria-valuemax={100}
@@ -169,31 +183,37 @@ export function UpdateModal({
                   }
                 >
                   {downloaded.sha256_verified && downloaded.signature_verified !== false
-                    ? "发布者签名与 SHA-256 校验通过"
-                    : "未通过完整校验"}
+                    ? tr("发布者签名与 SHA-256 校验通过", "Publisher signature & SHA-256 verified")
+                    : tr("未通过完整校验", "Verification incomplete")}
                 </StatusPill>
                 <span className="rh-card-caption">{formatBytes(downloaded.size_bytes)}</span>
               </div>
               {downloaded.backup_path && (
                 <div className="rh-card-caption">
-                  ✓ 升级前配置已自动备份，升级如有异常可随时一键导入恢复。
+                  {tr(
+                    "✓ 升级前配置已自动备份，升级如有异常可随时一键导入恢复。",
+                    "✓ Pre-update backup saved — you can restore anytime if anything goes wrong."
+                  )}
                 </div>
               )}
               <div className="rh-field-stack">
-                <span className="rh-field-label">安装包指纹（SHA-256）</span>
+                <span className="rh-field-label">{tr("安装包指纹（SHA-256）", "Installer Fingerprint (SHA-256)")}</span>
                 <code className="rh-mono" style={{ fontSize: 11, wordBreak: "break-all" }}>
                   {downloaded.sha256}
                 </code>
               </div>
               <div className="rh-card-caption">
-                点击「立即安装并退出」后，本程序将安全释放遥控器并启动官方安装向导完成更新。
+                {tr(
+                  "点击「立即安装并退出」后，本程序将安全释放遥控器并启动官方安装向导完成更新。",
+                  "Clicking Install & Quit safely releases your remote and launches the official installer."
+                )}
               </div>
             </div>
           )}
 
           {errorText && (
             <div className="rh-update-error" role="alert">
-              {errorText}
+              {localizeBackendMessage(errorText)}
             </div>
           )}
 
@@ -204,7 +224,7 @@ export function UpdateModal({
                 className="rh-link-btn"
                 onClick={() => onOpenReleasePage(release.release_url)}
               >
-                在浏览器打开发布页
+                {tr("在浏览器打开发布页", "Open Release Page")}
               </button>
             ) : (
               <span />
@@ -213,7 +233,7 @@ export function UpdateModal({
             <div className="rh-modal-footer-right">
               {busy ? (
                 <button type="button" className="rh-btn" onClick={onCancelDownload}>
-                  取消下载
+                  {tr("取消下载", "Cancel Download")}
                 </button>
               ) : downloaded ? (
                 <>
@@ -223,7 +243,7 @@ export function UpdateModal({
                     disabled={installing}
                     onClick={onClose}
                   >
-                    稍后安装
+                    {tr("稍后安装", "Install Later")}
                   </button>
                   <button
                     type="button"
@@ -231,16 +251,18 @@ export function UpdateModal({
                     disabled={installing}
                     onClick={() => void handleInstall()}
                   >
-                    {installing ? "正在启动安装向导…" : "立即安装并退出"}
+                    {installing
+                      ? tr("正在启动安装向导…", "Launching Installer…")
+                      : tr("立即安装并退出", "Install & Quit")}
                   </button>
                 </>
               ) : (
                 <>
                   <button type="button" className="rh-btn is-quiet" onClick={onSkipVersion}>
-                    忽略此版本
+                    {tr("忽略此版本", "Skip Version")}
                   </button>
                   <button type="button" className="rh-btn" onClick={onClose}>
-                    稍后再说
+                    {tr("稍后再说", "Remind Me Later")}
                   </button>
                   {signatureMissing ? (
                     <button
@@ -248,11 +270,11 @@ export function UpdateModal({
                       className="rh-btn is-primary"
                       onClick={() => onOpenReleasePage(release.release_url)}
                     >
-                      前往发布页手动下载
+                      {tr("前往发布页手动下载", "Download on Release Page")}
                     </button>
                   ) : (
                     <button type="button" className="rh-btn is-primary" onClick={onStartDownload}>
-                      立即下载并升级
+                      {tr("立即下载并升级", "Download & Update")}
                     </button>
                   )}
                 </>

@@ -57,6 +57,7 @@ pub fn mac_vk_code(name: &str) -> Option<u16> {
         "`" => 0x32,
         "backspace" => 0x33,
         "esc" => 0x35,
+        "caps_lock" => 0x39,
         "cmd" => 0x37,
         "shift" => 0x38,
         "alt" => 0x3A,
@@ -65,6 +66,23 @@ pub fn mac_vk_code(name: &str) -> Option<u16> {
         "ralt" => 0x3D,
         "rctrl" => 0x3E,
         "rcmd" => 0x36,
+        "num_dec" => 0x41,
+        "num_mul" => 0x43,
+        "num_add" => 0x45,
+        "num_lock" => 0x47,
+        "num_div" => 0x4B,
+        "num_enter" => 0x4C,
+        "num_sub" => 0x4E,
+        "num_0" => 0x52,
+        "num_1" => 0x53,
+        "num_2" => 0x54,
+        "num_3" => 0x55,
+        "num_4" => 0x56,
+        "num_5" => 0x57,
+        "num_6" => 0x58,
+        "num_7" => 0x59,
+        "num_8" => 0x5B,
+        "num_9" => 0x5C,
         "f17" => 0x40,
         "f18" => 0x4F,
         "f19" => 0x50,
@@ -78,10 +96,11 @@ pub fn mac_vk_code(name: &str) -> Option<u16> {
         "f11" => 0x67,
         "f13" => 0x69,
         "f16" => 0x6A,
-        "f14" => 0x6B,
+        "f14" | "scroll_lock" => 0x6B,
         "f10" => 0x6D,
+        "menu" => 0x6E,
         "f12" => 0x6F,
-        "f15" => 0x71,
+        "f15" | "pause" => 0x71,
         "insert" => 0x72,
         "home" => 0x73,
         "pageup" => 0x74,
@@ -145,14 +164,43 @@ pub fn mac_modifier_flag(name: &str) -> u64 {
     }
 }
 
-/// Inherent CoreGraphics flags that real macOS keyboards attach to arrow keys
-/// (`kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn`). Global hotkey
-/// listeners that match full `NSEventModifierFlags` require these bits on arrow chords.
-pub fn mac_inherent_key_flags(name: &str) -> u64 {
-    match name {
-        "left" | "right" | "down" | "up" => 0x0020_0000 | 0x0080_0000,
+/// Inherent non-modifier `CGEventFlags` that macOS CoreGraphics / physical keyboards attach to
+/// arrow, function, navigation, and numeric-pad virtual keycodes (`kCGEventFlagMaskNumericPad`
+/// `0x0020_0000`, `kCGEventFlagMaskHelp` `0x0040_0000`, `kCGEventFlagMaskSecondaryFn` `0x0080_0000`).
+/// Global hotkey listeners that compare full `NSEventModifierFlags` (e.g. `⌥⌘←` / `⌥⌘→`, PR #15)
+/// ignore synthetic chords if `CGEventSetFlags` overwrites and clears these bits.
+pub fn mac_inherent_vk_flags(vk: u16) -> u64 {
+    const NUM_PAD: u64 = 0x0020_0000;
+    const HELP: u64 = 0x0040_0000;
+    const SECONDARY_FN: u64 = 0x0080_0000;
+    match vk {
+        // Arrow keys: left, right, down, up
+        0x7B..=0x7E => NUM_PAD | SECONDARY_FN,
+        // Insert / Help
+        0x72 => HELP | SECONDARY_FN,
+        // Numeric keypad keys: ., *, +, /, Enter, -, =, 0..=9
+        0x41 | 0x43 | 0x45 | 0x4B | 0x4C | 0x4E | 0x51..=0x59 | 0x5B | 0x5C => NUM_PAD,
+        // Fn, F1..=F20, Clear/NumLock, Home, PageUp, ForwardDelete, End, PageDown
+        0x3F
+        | 0x40
+        | 0x47
+        | 0x4F
+        | 0x50
+        | 0x5A
+        | 0x60..=0x65
+        | 0x67
+        | 0x69..=0x6B
+        | 0x6D
+        | 0x6F
+        | 0x71
+        | 0x73..=0x7A => SECONDARY_FN,
         _ => 0,
     }
+}
+
+/// Inherent non-modifier `CGEventFlags` for a canonical key name.
+pub fn mac_inherent_key_flags(name: &str) -> u64 {
+    mac_vk_code(name).map_or(0, mac_inherent_vk_flags)
 }
 
 /// Bitmask index for each tracked held modifier key (`send_keys` -> `tap_keys` inheritance).
@@ -322,7 +370,7 @@ mod native {
             } else {
                 cur
             };
-            let held = mac_flags_from_held_bits(next_bits) | mac_inherent_key_flags(k);
+            let held = mac_flags_from_held_bits(next_bits) | mac_inherent_vk_flags(vk);
             unsafe {
                 let ev = CGEventCreateKeyboardEvent(ptr::null(), vk, down);
                 if ev.is_null() {
@@ -377,10 +425,15 @@ mod native {
                 }
             }
         }
+        let mut vks = Vec::with_capacity(main_keys.len());
         for mk in main_keys {
             let vk = mac_vk_code(mk).ok_or_else(|| format!("macOS 不支持此按键：{mk}"))?;
-            let key_flags = flags | mac_inherent_key_flags(mk);
-            unsafe {
+            vks.push(vk);
+        }
+        unsafe {
+            let mut downs: Vec<*mut c_void> = Vec::with_capacity(vks.len());
+            let mut ups: Vec<*mut c_void> = Vec::with_capacity(vks.len());
+            for &vk in &vks {
                 let down = CGEventCreateKeyboardEvent(ptr::null(), vk, true);
                 let up = CGEventCreateKeyboardEvent(ptr::null(), vk, false);
                 if down.is_null() || up.is_null() {
@@ -390,16 +443,33 @@ mod native {
                     if !up.is_null() {
                         CFRelease(up);
                     }
+                    for ev in downs {
+                        CFRelease(ev);
+                    }
+                    for ev in ups {
+                        CFRelease(ev);
+                    }
                     return Err("无法发送组合键，请确认已授予辅助功能权限".to_string());
                 }
+                let key_flags = flags | mac_inherent_vk_flags(vk);
                 CGEventSetFlags(down, key_flags);
                 CGEventSetFlags(up, key_flags);
+                downs.push(down);
+                ups.push(up);
+            }
+            for &down in &downs {
                 CGEventPost(K_CG_HID_EVENT_TAP, down);
-                if held_flags != 0 {
-                    std::thread::sleep(Duration::from_millis(25));
-                }
+            }
+            if held_flags != 0 || downs.len() > 1 {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            for &up in ups.iter().rev() {
                 CGEventPost(K_CG_HID_EVENT_TAP, up);
+            }
+            for down in downs {
                 CFRelease(down);
+            }
+            for up in ups {
                 CFRelease(up);
             }
         }
@@ -420,7 +490,7 @@ mod native {
             if CGSGetSymbolicHotKeyValue(id, &mut equiv, &mut vkey, &mut mods) != 0 {
                 return Ok(false);
             }
-            let mut flags = u64::from(mods);
+            let mut flags = u64::from(mods) | mac_inherent_vk_flags(vkey);
             if op == "previous_window" {
                 flags |= mac_modifier_flag("shift");
             }
@@ -1030,12 +1100,20 @@ mod tests {
     }
 
     #[test]
-    fn arrow_keys_carry_numeric_pad_and_function_flags() {
-        let expected = 0x0020_0000 | 0x0080_0000;
+    fn inherent_flags_match_macos_coregraphics_for_arrows_fn_nav_and_numpad() {
+        let arrow = 0x0020_0000 | 0x0080_0000;
         for dir in ["left", "right", "up", "down"] {
-            assert_eq!(mac_inherent_key_flags(dir), expected);
+            assert_eq!(mac_inherent_key_flags(dir), arrow);
+        }
+        for nav_or_fn in ["home", "end", "pageup", "pagedown", "delete", "f1", "f12", "num_lock"] {
+            assert_eq!(mac_inherent_key_flags(nav_or_fn), 0x0080_0000, "{nav_or_fn}");
+        }
+        assert_eq!(mac_inherent_key_flags("insert"), 0x0040_0000 | 0x0080_0000);
+        for pad in ["num_0", "num_9", "num_enter", "num_add", "num_dec"] {
+            assert_eq!(mac_inherent_key_flags(pad), 0x0020_0000, "{pad}");
         }
         assert_eq!(mac_inherent_key_flags("space"), 0);
         assert_eq!(mac_inherent_key_flags("l"), 0);
+        assert_eq!(mac_inherent_key_flags("enter"), 0);
     }
 }

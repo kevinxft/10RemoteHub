@@ -3,6 +3,8 @@ name: 10remotehub
 description: Operate and troubleshoot 10RemoteHub 1.0 via 10remotehub-cli and redacted diagnostics.
 ---
 
+<p align="right"><strong>简体中文</strong> | <a href="SKILL.en.md">English</a></p>
+
 # 10RemoteHub AI 协作指南（v1.0）
 
 ## 1. 安全边界（必须遵守）

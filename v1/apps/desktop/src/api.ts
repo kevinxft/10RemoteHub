@@ -1,4 +1,5 @@
 import { serialized } from "./learnPacing";
+import { tr } from "./i18n";
 import type {
   ActionData,
   AppMenuEntry,
@@ -11,6 +12,10 @@ import type {
   ImportBackupResponse,
   LaunchableAppInfo,
   PermissionsSnapshot,
+  PhoneModesImportResult,
+  PhoneRemoteLaunchableApp,
+  PhoneRemoteOverview,
+  PhoneRemoteSettingsPatch,
   ReleaseInfoData,
   RemoteLibraryData,
   RunningAppInfo,
@@ -209,7 +214,7 @@ export async function fetchDiagnosticsBundle(): Promise<DiagnosticsBundle> {
     return tauriInvoke<DiagnosticsBundle>("get_diagnostics_bundle");
   }
   return {
-    version: "1.0.0-alpha.59",
+    version: "1.0.0-alpha.60",
     platform: "preview",
     source_status: PREVIEW_STATUS,
     recent_events: [],
@@ -350,7 +355,7 @@ export async function subscribeNavigate(handler: (target: string) => void): Prom
 
 /** Voice page path test: play a WAV file into the virtual mic; resolves with its length (s). */
 export async function startWavTest(bytes: Uint8Array): Promise<number> {
-  if (!isTauriRuntime()) throw new Error("预览模式不支持录音测试");
+  if (!isTauriRuntime()) throw new Error(tr("预览模式不支持录音测试", "Recording test is unavailable in browser preview"));
   return tauriInvoke<number>("start_wav_test", { wav: Array.from(bytes) });
 }
 
@@ -366,13 +371,13 @@ export interface VirtualMicCheck {
 
 /** 「检查虚拟声卡」 (Windows): a test tone into CABLE Input, listened for on CABLE Output. */
 export async function checkVirtualMic(): Promise<VirtualMicCheck> {
-  if (!isTauriRuntime()) throw new Error("预览模式不支持检查虚拟声卡");
+  if (!isTauriRuntime()) throw new Error(tr("预览模式不支持检查虚拟声卡", "Virtual mic check is unavailable in browser preview"));
   return tauriInvoke<VirtualMicCheck>("check_virtual_mic");
 }
 
 /** 「导出日志」: one text file on the desktop (no audio or text); resolves with its path. */
 export async function exportLogs(): Promise<string> {
-  if (!isTauriRuntime()) throw new Error("预览模式不支持导出日志");
+  if (!isTauriRuntime()) throw new Error(tr("预览模式不支持导出日志", "Log export is unavailable in browser preview"));
   return tauriInvoke<string>("export_logs");
 }
 
@@ -652,9 +657,13 @@ export async function listAppMenus(application: string): Promise<AppMenuEntry[]>
   return tauriInvoke<AppMenuEntry[]>("list_app_menus", { application });
 }
 
-export async function pickPathDialog(kind: "app" | "file"): Promise<string | null> {
+export async function pickPathDialog(kind: "app" | "file" | "folder"): Promise<string | null> {
   if (!isTauriRuntime()) {
-    return kind === "app" ? "/Applications/Notes.app" : "/Users/demo/notes.md";
+    return kind === "app"
+      ? "/Applications/Notes.app"
+      : kind === "folder"
+        ? "~/Documents"
+        : "~/notes.md";
   }
   return tauriInvoke<string | null>("pick_path_dialog", { kind });
 }
@@ -784,7 +793,7 @@ export async function exportRemoteBackupJson(remoteId?: string): Promise<string>
     {
       format: "10remotehub.backup.v1",
       schema_version: 2,
-      app_version: "1.0.0-alpha.59",
+      app_version: "1.0.0-alpha.60",
       exported_at: Math.floor(Date.now() / 1000),
       scope: isSingle ? "remote" : "library",
       active: remotes[0]?.id ?? "",
@@ -928,5 +937,192 @@ export async function setOnboardingCompleted(completed: boolean): Promise<void> 
     await tauriInvoke<void>("set_onboarding_completed", { completed });
   } catch {
     // ignore in preview
+  }
+}
+
+export async function setUiLocale(locale: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await tauriInvoke<void>("set_ui_locale", { locale });
+  } catch {
+    // ignore in preview
+  }
+}
+
+export async function subscribeLocaleChanged(
+  cb: (locale: string) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  try {
+    const mod = await import("@tauri-apps/api/event");
+    const unlisten = await mod.listen<{ locale?: string }>("remotehub://locale-changed", (ev) => {
+      if (ev.payload?.locale) cb(ev.payload.locale);
+    });
+    return unlisten;
+  } catch {
+    return () => {};
+  }
+}
+
+const PREVIEW_QR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" shape-rendering="crispEdges"><rect width="29" height="29" fill="#fff"/><path fill="#111" d="M2 2h7v7H2zM3 3v5h5V3H3zm1 1h3v3H4zM20 2h7v7h-7zm1 1v5h5V3h-5zm1 1h3v3h-3zM2 20h7v7H2zm1 1v5h5v-5H3zm1 1h3v3H4zM11 2h2v2h-2zm4 0h3v1h-3zm-4 4h1v3h-1zm3 1h4v2h-4zm-12 4h3v2H2zm5 0h6v1H7zm8 0h4v2h-4zm6 0h6v1h-6zM4 14h4v2H4zm6 0h5v3h-5zm7 1h4v2h-4zm6-1h4v3h-4zM11 19h3v3h-3zm5 1h5v5h-5zm1 1v3h3v-3h-3zm6-1h4v2h-4zm-12 4h3v3h-3zm7 2h4v1h-4zm6-1h3v2h-3z"/></svg>`;
+
+let previewPhoneState: PhoneRemoteOverview = {
+  enabled: false,
+  running: false,
+  version: "1.0.0-alpha.60",
+  os: "macos",
+  hostname: "MacBook",
+  host_ip: "192.0.2.10",
+  all_ips: ["192.0.2.10", "192.0.2.11"],
+  port: 8765,
+  preferred_port: 8765,
+  preferred_ip: null,
+  token: "8f4a2c91e30b7d56",
+  pair_uri: "squirrelremote://192.0.2.10:8765?token=8f4a2c91e30b7d56",
+  qr_svg: PREVIEW_QR_SVG,
+  clients: [],
+  apps: [
+    { id: "safari", name: "Safari", path: "/Applications/Safari.app" },
+  ],
+  voice_enabled: true,
+  voice_ready: true,
+  phone_modes: null,
+  pending_import: 0,
+  last_error: null,
+  permission_granted: true,
+  virtual_mic_installed: true,
+};
+
+export async function getPhoneRemoteStatus(): Promise<PhoneRemoteOverview> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<PhoneRemoteOverview>("phone_remote_status");
+  }
+  return structuredClone(previewPhoneState);
+}
+
+export async function setPhoneRemoteEnabled(enabled: boolean): Promise<PhoneRemoteOverview> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<PhoneRemoteOverview>("phone_remote_set_enabled", { enabled });
+  }
+  previewPhoneState = { ...previewPhoneState, enabled, running: enabled };
+  return structuredClone(previewPhoneState);
+}
+
+export async function updatePhoneRemoteSettings(
+  patch: PhoneRemoteSettingsPatch
+): Promise<PhoneRemoteOverview> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<PhoneRemoteOverview>("phone_remote_update_settings", { patch });
+  }
+  const nextPort = patch.preferred_port ?? previewPhoneState.preferred_port;
+  const nextIp =
+    patch.preferred_ip !== undefined
+      ? patch.preferred_ip || null
+      : previewPhoneState.preferred_ip;
+  const hostIp = nextIp || previewPhoneState.all_ips[0] || "127.0.0.1";
+  previewPhoneState = {
+    ...previewPhoneState,
+    preferred_ip: nextIp,
+    host_ip: hostIp,
+    preferred_port: nextPort,
+    port: nextPort,
+    voice_enabled: patch.voice_enabled ?? previewPhoneState.voice_enabled,
+    pair_uri: `squirrelremote://${hostIp}:${nextPort}?token=${previewPhoneState.token}`,
+  };
+  return structuredClone(previewPhoneState);
+}
+
+export async function regeneratePhoneRemoteToken(): Promise<PhoneRemoteOverview> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<PhoneRemoteOverview>("phone_remote_regenerate_token");
+  }
+  const token = Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+  previewPhoneState = {
+    ...previewPhoneState,
+    token,
+    clients: [],
+    pair_uri: `squirrelremote://${previewPhoneState.host_ip}:${previewPhoneState.port}?token=${token}`,
+  };
+  return structuredClone(previewPhoneState);
+}
+
+export async function restartPhoneRemoteServer(): Promise<PhoneRemoteOverview> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<PhoneRemoteOverview>("phone_remote_restart");
+  }
+  previewPhoneState = { ...previewPhoneState, running: true, last_error: null };
+  return structuredClone(previewPhoneState);
+}
+
+export async function disconnectAllPhones(): Promise<PhoneRemoteOverview> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<PhoneRemoteOverview>("phone_remote_disconnect_all");
+  }
+  previewPhoneState = { ...previewPhoneState, clients: [] };
+  return structuredClone(previewPhoneState);
+}
+
+export async function addPhoneRemoteApp(
+  name: string,
+  path: string
+): Promise<PhoneRemoteLaunchableApp> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<PhoneRemoteLaunchableApp>("phone_remote_add_app", { name, path });
+  }
+  const cleanName = name.trim() || path.split(/[\\/]/).pop()?.replace(/\.(app|exe|lnk)$/i, "") || "App";
+  const id = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "_") || `app_${Date.now()}`;
+  const item = { id, name: cleanName, path };
+  previewPhoneState = {
+    ...previewPhoneState,
+    apps: [...previewPhoneState.apps.filter((a) => a.path !== path), item],
+  };
+  return item;
+}
+
+export async function removePhoneRemoteApp(id: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await tauriInvoke<void>("phone_remote_remove_app", { id });
+    return;
+  }
+  previewPhoneState = {
+    ...previewPhoneState,
+    apps: previewPhoneState.apps.filter((a) => a.id !== id),
+  };
+}
+
+export async function exportPhoneRemoteModesJson(): Promise<string> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<string>("phone_remote_export_modes_json");
+  }
+  return JSON.stringify({ v: 1, app: "feishu-remote", custom_modes: [], mode_overlays: {} }, null, 2);
+}
+
+export async function importPhoneRemoteModesJson(
+  jsonText: string
+): Promise<PhoneModesImportResult> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<PhoneModesImportResult>("phone_remote_import_modes_json", { jsonText });
+  }
+  const parsed = JSON.parse(jsonText) as { custom_modes?: unknown[] };
+  const count = Array.isArray(parsed.custom_modes) ? parsed.custom_modes.length : 0;
+  previewPhoneState = { ...previewPhoneState, pending_import: count };
+  return { count, delivered: 0 };
+}
+
+export async function clearPhoneRemoteModes(): Promise<PhoneRemoteOverview> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<PhoneRemoteOverview>("phone_remote_clear_modes");
+  }
+  previewPhoneState = { ...previewPhoneState, phone_modes: null, pending_import: 0 };
+  return structuredClone(previewPhoneState);
+}
+
+export async function subscribePhoneRemoteStatus(cb: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  try {
+    const mod = await import("@tauri-apps/api/event");
+    return await mod.listen("remotehub://phone-status", () => cb());
+  } catch {
+    return () => {};
   }
 }

@@ -6,6 +6,8 @@
 **/.build/
 **/.gradle/
 **/build/
+**/jniLibs/
+**/local.properties
 **/DerivedData/
 *.xcarchive
 *.apk

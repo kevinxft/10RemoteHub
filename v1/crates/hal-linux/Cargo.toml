@@ -4,9 +4,18 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license = "MIT"
-description = "Linux & Android-Root HAL for 10RemoteHub 1.0: evdev EVIOCGRAB, uinput mapping, and udev rules generator"
+description = "Linux & Android-Root HAL for 10RemoteHub 1.0: evdev EVIOCGRAB, uinput injection, PipeWire/PulseAudio virtual mic, XDG/X11 desktop integration, and udev rules"
+
+[[bin]]
+name = "remotehub-rootd"
+path = "src/bin/remotehub_rootd.rs"
 
 [dependencies]
 remotehub-core = { path = "../core" }
+remotehub-runtime = { path = "../runtime" }
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = "0.2"

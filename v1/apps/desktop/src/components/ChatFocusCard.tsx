@@ -15,6 +15,8 @@ import {
   reloadChatFocusSnapshot,
   saveChatFocusConfig,
 } from "../api";
+import { useI18n } from "../i18n";
+import { localizeBackendMessage } from "../i18n/backend";
 import type { ChatFocusConfigData, ChatFocusStatusEntry, RunningAppInfo } from "../types";
 import { UiControlPickerModal } from "./AxPickerModals";
 import { SettingCard, SettingRow, StatusPill, ToggleSwitch } from "./Primitives";
@@ -25,6 +27,7 @@ interface ChatFocusCardProps {
 }
 
 export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
+  const { tr, tf } = useI18n();
   const [config, setConfig] = useState<ChatFocusConfigData>({
     enabled: false,
     voice_auto_focus: true,
@@ -84,7 +87,11 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
       chatRevisionRef.current = null;
       setConfigLoaded(false);
       setConfigLoadError(
-        `读取聊天输入框配置失败，已锁定编辑以保护原配置：${String(cfgRes.reason)}`
+        tf(
+          "读取聊天输入框配置失败，已锁定编辑以保护原配置：{err}",
+          "Failed to load chat input config (editing locked to protect existing file): {err}",
+          { err: localizeBackendMessage(String(cfgRes.reason)) }
+        )
       );
     }
 
@@ -99,9 +106,15 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
         );
       }
     } else {
-      setAppsLoadWarn(`未能枚举运行中的应用（不影响已保存的白名单）：${String(appsRes.reason)}`);
+      setAppsLoadWarn(
+        tf(
+          "未能枚举运行中的应用（不影响已保存的白名单）：{err}",
+          "Could not list running apps (saved allowlist unaffected): {err}",
+          { err: localizeBackendMessage(String(appsRes.reason)) }
+        )
+      );
     }
-  }, []);
+  }, [tf]);
 
   useEffect(() => {
     void loadInitial();
@@ -112,7 +125,13 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
     successMsg: string
   ) => {
     if (!configLoaded) {
-      onTell("配置尚未加载完成，已阻止覆盖原文件，请先重试加载。", true);
+      onTell(
+        tr(
+          "配置尚未加载完成，已阻止覆盖原文件，请先重试加载。",
+          "Configuration has not finished loading yet. Retry loading before making changes."
+        ),
+        true
+      );
       return;
     }
     const rev = ++editRevRef.current;
@@ -143,7 +162,7 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
             latestConfigRef.current = fallback;
             setConfig(fallback);
           }
-          onTell(String(err), true);
+          onTell(localizeBackendMessage(String(err)), true);
         }
       });
   };
@@ -157,8 +176,12 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
         <UiControlPickerModal
           title={
             pickingForApp.kind === "history"
-              ? `学习「${pickingForApp.name}」的聊天记录区域`
-              : `学习「${pickingForApp.name}」的聊天输入框`
+              ? tf("学习「{name}」的聊天记录区域", 'Learn Chat History Area for "{name}"', {
+                  name: pickingForApp.name,
+                })
+              : tf("学习「{name}」的聊天输入框", 'Learn Chat Input Box for "{name}"', {
+                  name: pickingForApp.name,
+                })
           }
           initialAppId={pickingForApp.appId}
           initialOp={pickingForApp.kind === "history" ? "history" : "composer"}
@@ -184,23 +207,32 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
                 return { ...cur, apps: { ...cur.apps, [targetId]: nextEntry } };
               },
               kind === "history"
-                ? `已学会「${targetName}」的聊天记录区域`
-                : `已学会「${targetName}」的聊天输入框`
+                ? tf("已学会「{name}」的聊天记录区域", 'Learned chat history area for "{name}"', {
+                    name: targetName,
+                  })
+                : tf("已学会「{name}」的聊天输入框", 'Learned chat input box for "{name}"', {
+                    name: targetName,
+                  })
             );
           }}
         />
       )}
 
       <SettingCard
-        title="聊天输入框自动聚焦"
-        caption="在微信、飞书、Slack 等桌面聊天软件里自动把光标放回输入框，避免切回窗口或按语音键时打字漏字。"
+        title={tr("聊天输入框自动聚焦", "Chat Input Auto-Focus")}
+        caption={tr(
+          "在微信、飞书、Slack 等桌面聊天软件里自动把光标放回输入框，避免切回窗口或按语音键时打字漏字。",
+          "Automatically restore focus to the message box in desktop chat apps (WeChat, Feishu, Slack, etc.) so switching back or dictating never drops text."
+        )}
         badge={
           <StatusPill tone={config.enabled || config.voice_auto_focus ? "ok" : "neutral"}>
             {config.enabled
-              ? `已启用（${configuredEntries.filter(([, e]) => e.enabled).length || "自动"}）`
+              ? tf("已启用（{count}）", "Enabled ({count})", {
+                  count: configuredEntries.filter(([, e]) => e.enabled).length || tr("自动", "Auto"),
+                })
               : config.voice_auto_focus
-                ? "仅语音前聚焦"
-                : "未开启"}
+                ? tr("仅语音前聚焦", "Before Voice Only")
+                : tr("未开启", "Off")}
           </StatusPill>
         }
       >
@@ -210,7 +242,7 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
               {configLoadError}
             </span>
             <button type="button" className="rh-btn is-sm" onClick={() => void loadInitial(true)}>
-              重试加载
+              {tr("重试加载", "Retry")}
             </button>
           </div>
         )}
@@ -221,17 +253,22 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
         )}
         <SettingRow
           bordered={false}
-          title="切换回聊天应用时自动聚焦输入框"
-          description="从其他窗口切回下方勾选的聊天软件时，自动将光标放回消息输入框（正在弹窗或编辑其他内容时会自动让位）。"
+          title={tr("切换回聊天应用时自动聚焦输入框", "Auto-focus when switching back to chat apps")}
+          description={tr(
+            "从其他窗口切回下方勾选的聊天软件时，自动将光标放回消息输入框（正在弹窗或编辑其他内容时会自动让位）。",
+            "Restore cursor focus to the composer when switching back to enabled chat apps (yields automatically when a dialog or another editor is active)."
+          )}
           control={
             <ToggleSwitch
               checked={config.enabled}
               disabled={!configLoaded}
-              ariaLabel="切换回聊天应用时自动聚焦输入框"
+              ariaLabel={tr("切换回聊天应用时自动聚焦输入框", "Auto-focus when switching back to chat apps")}
               onChange={(enabled) =>
                 persist(
                   (cur) => ({ ...cur, enabled }),
-                  enabled ? "已开启切回聊天软件自动聚焦" : "已关闭切回聊天软件自动聚焦"
+                  enabled
+                    ? tr("已开启切回聊天软件自动聚焦", "Enabled auto-focus when returning to chat apps")
+                    : tr("已关闭切回聊天软件自动聚焦", "Disabled auto-focus when returning to chat apps")
                 )
               }
             />
@@ -239,20 +276,25 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
         />
 
         <SettingRow
-          title="按语音键前自动聚焦聊天输入框"
-          description="按下遥控器语音键准备说话时，先自动把光标放回聊天输入框再开始听写。"
+          title={tr("按语音键前自动聚焦聊天输入框", "Auto-focus chat input before voice dictation")}
+          description={tr(
+            "按下遥控器语音键准备说话时，先自动把光标放回聊天输入框再开始听写。",
+            "Move cursor focus back to the chat input box right before starting dictation when you press the Voice key."
+          )}
           control={
             <ToggleSwitch
               checked={config.voice_auto_focus}
               disabled={!configLoaded}
-              ariaLabel="按语音键前自动聚焦聊天输入框"
+              ariaLabel={tr("按语音键前自动聚焦聊天输入框", "Auto-focus chat input before voice dictation")}
               onChange={(voice_auto_focus) => {
                 if (!configLoaded) return;
                 // `save_chat_focus_config` transactionally commits BOTH `chat-focus.json` and
                 // `remotes.json` and emits `LibraryChanged`, avoiding dual-save CAS races (R10-06).
                 persist(
                   (cur) => ({ ...cur, voice_auto_focus }),
-                  voice_auto_focus ? "已开启语音前自动聚焦输入框" : "已关闭语音前自动聚焦输入框"
+                  voice_auto_focus
+                    ? tr("已开启语音前自动聚焦输入框", "Enabled pre-dictation input auto-focus")
+                    : tr("已关闭语音前自动聚焦输入框", "Disabled pre-dictation input auto-focus")
                 );
               }}
             />
@@ -261,17 +303,22 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
 
         <div className="rh-chat-focus-whitelist">
           <div className="rh-field-inline" style={{ marginBottom: 8 }}>
-            <span className="rh-field-label">生效应用白名单（可选，可为指定软件手动框定聊天输入框）</span>
+            <span className="rh-field-label">
+              {tr(
+                "生效应用白名单（可选，可为指定软件手动框定聊天输入框）",
+                "Target App Allowlist (optional; lets you manually teach the input box per app)"
+              )}
+            </span>
             <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
               <select
                 className="rh-select is-sm"
-                aria-label="选择要加入白名单的运行中应用"
+                aria-label={tr("选择要加入白名单的运行中应用", "Choose a running app to add")}
                 value={selectedAddApp}
                 disabled={!configLoaded}
                 onChange={(e) => setSelectedAddApp(e.target.value)}
               >
                 {addableApps.length === 0 ? (
-                  <option value="">暂无更多运行中的应用</option>
+                  <option value="">{tr("暂无更多运行中的应用", "No more running apps")}</option>
                 ) : (
                   addableApps.map((a) => (
                     <option key={a.app_id} value={a.app_id}>
@@ -302,11 +349,13 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
                         },
                       },
                     }),
-                    `已将「${chosen.name}」加入聊天输入框聚焦列表`
+                    tf("已将「{name}」加入聊天输入框聚焦列表", 'Added "{name}" to chat auto-focus list', {
+                      name: chosen.name,
+                    })
                   );
                 }}
               >
-                + 添加应用
+                {tr("+ 添加应用", "+ Add App")}
               </button>
               <button
                 type="button"
@@ -318,21 +367,29 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
                     setAppsLoadWarn(null);
                     const nextAdd = list.find((a) => !latestConfigRef.current.apps[a.app_id]);
                     if (nextAdd) setSelectedAddApp(nextAdd.app_id);
-                    onTell(`已刷新运行中的应用（共 ${list.length} 个）`);
+                    onTell(
+                      tf("已刷新运行中的应用（共 {n} 个）", "Refreshed running apps ({n} found)", {
+                        n: list.length,
+                      })
+                    );
                   } catch (err) {
-                    setAppsLoadWarn(String(err));
-                    onTell(String(err), true);
+                    const msg = localizeBackendMessage(String(err));
+                    setAppsLoadWarn(msg);
+                    onTell(msg, true);
                   }
                 }}
               >
-                刷新
+                {tr("刷新", "Refresh")}
               </button>
             </div>
           </div>
 
           {configuredEntries.length === 0 ? (
             <div className="rh-card-caption">
-              当前未指定特定应用；开启上方开关时将自动适配常见聊天软件（微信、飞书、钉钉、Slack、Telegram 等）。若某款软件未能自动识别，点上方「+ 添加应用」后即可手动指定它的聊天输入框。
+              {tr(
+                "当前未指定特定应用；开启上方开关时将自动适配常见聊天软件（微信、飞书、钉钉、Slack、Telegram 等）。若某款软件未能自动识别，点上方「+ 添加应用」后即可手动指定它的聊天输入框。",
+                'No specific apps listed yet. When enabled above, common chat apps (WeChat, Feishu, DingTalk, Slack, Telegram, etc.) are detected automatically. If an app isn\'t detected, click "+ Add App" above to teach its input box manually.'
+              )}
             </div>
           ) : (
             <div className="rh-chat-focus-list">
@@ -342,7 +399,9 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
                     <ToggleSwitch
                       checked={entry.enabled}
                       disabled={!configLoaded}
-                      ariaLabel={`启用 ${entry.name} 自动聚焦`}
+                      ariaLabel={tf("启用 {name} 自动聚焦", "Enable auto-focus for {name}", {
+                        name: entry.name,
+                      })}
                       onChange={(enabled) => {
                         persist(
                           (cur) => ({
@@ -352,7 +411,13 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
                               [appId]: { ...(cur.apps[appId] ?? entry), enabled },
                             },
                           }),
-                          `${enabled ? "已启用" : "已暂停"}「${entry.name}」自动聚焦`
+                          enabled
+                            ? tf("已启用「{name}」自动聚焦", 'Enabled auto-focus for "{name}"', {
+                                name: entry.name,
+                              })
+                            : tf("已暂停「{name}」自动聚焦", 'Paused auto-focus for "{name}"', {
+                                name: entry.name,
+                              })
                         );
                       }}
                     />
@@ -360,14 +425,24 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
                       <div style={{ fontWeight: 600, fontSize: 13 }}>{entry.name}</div>
                       <div className="rh-card-caption">
                         {entry.spec?.signature && !entry.spec.signature.startsWith("struct:")
-                          ? "输入框：旧版学习记录，容易失效，请点「重新学习输入框」学一次"
+                          ? tr(
+                              "输入框：旧版学习记录，容易失效，请点「重新学习输入框」学一次",
+                              'Input box: legacy record (fragile) — click "Re-learn Input Box" to upgrade'
+                            )
                           : entry.spec?.signature
-                          ? `输入框：已学习（${entry.spec.label || entry.spec.role}）`
-                          : entry.mode === "manual" && entry.locator
-                            ? "检测到旧版手动定位规则，请点「重新学习输入框」完成升级"
-                            : "输入框：自动识别"}
+                            ? tf("输入框：已学习（{label}）", "Input box: learned ({label})", {
+                                label: entry.spec.label || entry.spec.role,
+                              })
+                            : entry.mode === "manual" && entry.locator
+                              ? tr(
+                                  "检测到旧版手动定位规则，请点「重新学习输入框」完成升级",
+                                  'Legacy manual rule detected — click "Re-learn Input Box" to upgrade'
+                                )
+                              : tr("输入框：自动识别", "Input box: auto")}
                         {" · "}
-                        {entry.history_spec?.signature ? "聊天记录区域：已学习" : "聊天记录区域：自动识别"}
+                        {entry.history_spec?.signature
+                          ? tr("聊天记录区域：已学习", "History area: learned")
+                          : tr("聊天记录区域：自动识别", "History area: auto")}
                       </div>
                       {statuses[appId] && (
                         <div
@@ -380,7 +455,9 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
                                 : undefined,
                           }}
                         >
-                          最近一次：{statuses[appId].message}
+                          {tf("最近一次：{msg}", "Last result: {msg}", {
+                            msg: localizeBackendMessage(statuses[appId].message),
+                          })}
                         </div>
                       )}
                       <label
@@ -390,7 +467,9 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
                         <ToggleSwitch
                           checked={Boolean(entry.page_scroll)}
                           disabled={!configLoaded}
-                          ariaLabel={`${entry.name} 翻页键滚动聊天记录`}
+                          ariaLabel={tf("{name} 翻页键滚动聊天记录", "Scroll chat history with Page keys in {name}", {
+                            name: entry.name,
+                          })}
                           onChange={(page_scroll) =>
                             persist(
                               (cur) => ({
@@ -401,12 +480,23 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
                                 },
                               }),
                               page_scroll
-                                ? `「${entry.name}」在前台时，向上/向下翻页改为滚动聊天记录`
-                                : `「${entry.name}」的翻页键恢复为普通翻页`
+                                ? tf(
+                                    "「{name}」在前台时，向上/向下翻页改为滚动聊天记录",
+                                    'Page Up / Page Down will scroll chat history while "{name}" is active',
+                                    { name: entry.name }
+                                  )
+                                : tf(
+                                    "「{name}」的翻页键恢复为普通翻页",
+                                    'Restored normal Page keys for "{name}"',
+                                    { name: entry.name }
+                                  )
                             )
                           }
                         />
-                        翻页键滚动聊天记录（输入框保持光标，看完直接说话）
+                        {tr(
+                          "翻页键滚动聊天记录（输入框保持光标，看完直接说话）",
+                          "Scroll chat history with Page Up/Down (keeps cursor in input box)"
+                        )}
                       </label>
                     </div>
                   </div>
@@ -417,7 +507,9 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
                       disabled={!configLoaded}
                       onClick={() => setPickingForApp({ appId, name: entry.name, kind: "composer" })}
                     >
-                      {entry.spec?.signature || entry.locator ? "重新学习输入框…" : "学习输入框…"}
+                      {entry.spec?.signature || entry.locator
+                        ? tr("重新学习输入框…", "Re-learn Input Box…")
+                        : tr("学习输入框…", "Learn Input Box…")}
                     </button>
                     <button
                       type="button"
@@ -425,7 +517,9 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
                       disabled={!configLoaded}
                       onClick={() => setPickingForApp({ appId, name: entry.name, kind: "history" })}
                     >
-                      {entry.history_spec?.signature ? "重新学习聊天记录区域…" : "学习聊天记录区域…"}
+                      {entry.history_spec?.signature
+                        ? tr("重新学习聊天记录区域…", "Re-learn History Area…")
+                        : tr("学习聊天记录区域…", "Learn History Area…")}
                     </button>
                     {Boolean(entry.history_spec?.signature) && (
                       <button
@@ -441,11 +535,13 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
                                 [appId]: { ...(cur.apps[appId] ?? entry), history_spec: null },
                               },
                             }),
-                            `「${entry.name}」的聊天记录区域恢复为自动识别`
+                            tf("「{name}」的聊天记录区域恢复为自动识别", 'Reset history area of "{name}" to Auto', {
+                              name: entry.name,
+                            })
                           )
                         }
                       >
-                        记录区自动
+                        {tr("记录区自动", "History Auto")}
                       </button>
                     )}
                     {Boolean(entry.spec?.signature || entry.locator) && (
@@ -467,11 +563,13 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
                                 },
                               },
                             }),
-                            `已恢复「${entry.name}」为自动识别模式`
+                            tf("已恢复「{name}」为自动识别模式", 'Reset "{name}" input box to Auto', {
+                              name: entry.name,
+                            })
                           );
                         }}
                       >
-                        输入框自动
+                        {tr("输入框自动", "Input Auto")}
                       </button>
                     )}
                     <button
@@ -485,11 +583,11 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
                             delete nextApps[appId];
                             return { ...cur, apps: nextApps };
                           },
-                          `已移出「${entry.name}」`
+                          tf("已移出「{name}」", 'Removed "{name}"', { name: entry.name })
                         );
                       }}
                     >
-                      移除
+                      {tr("移除", "Remove")}
                     </button>
                   </div>
                 </div>

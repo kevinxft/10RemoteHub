@@ -5,6 +5,7 @@
  * (auto-detected from the remote's back key when present). None of the 5 control slots may reuse
  * the opener button that enters Mouse Move Mode, preventing the user from getting locked in.
  */
+import { tf, tr } from "./i18n";
 import { resolveButtonRole } from "./keyRoles";
 import type { ButtonData } from "./types";
 
@@ -18,21 +19,21 @@ export const MOUSE_MOVE_ALL_SLOTS: MouseMoveSlot[] = [
 ];
 
 export const MOUSE_MOVE_SLOT_NAMES: Record<MouseMoveSlot, string> = {
-  up: "上",
-  down: "下",
-  left: "左",
-  right: "右",
-  ok: "确定",
-  back: "返回",
+  get up() { return tr("上", "Up"); },
+  get down() { return tr("下", "Down"); },
+  get left() { return tr("左", "Left"); },
+  get right() { return tr("右", "Right"); },
+  get ok() { return tr("确定", "OK"); },
+  get back() { return tr("返回", "Back"); },
 };
 
 export const MOUSE_MOVE_SLOT_LABELS: Record<MouseMoveSlot, string> = {
-  up: "↑ 上移",
-  down: "↓ 下移",
-  left: "← 左移",
-  right: "→ 右移",
-  ok: "● 确定 / 拖拽",
-  back: "↩ 返回退出（可选）",
+  get up() { return tr("↑ 上移", "↑ Move Up"); },
+  get down() { return tr("↓ 下移", "↓ Move Down"); },
+  get left() { return tr("← 左移", "← Move Left"); },
+  get right() { return tr("→ 右移", "→ Move Right"); },
+  get ok() { return tr("● 确定 / 拖拽", "● Click / Drag"); },
+  get back() { return tr("↩ 返回退出（可选）", "↩ Back to Exit (Optional)"); },
 };
 
 const ROLE_TO_SLOT: Record<string, MouseMoveSlot> = {
@@ -127,7 +128,11 @@ export function mouseMoveStatus(
 ): string {
   const usable = usableMouseMoveButtons(buttons).filter((b) => b.id !== openerId).length;
   if (usable < MOUSE_MOVE_REQUIRED_SLOTS.length) {
-    return `除当前触发键外，这只遥控器仅学了 ${usable} 个可用按键；鼠标移动模式至少需要 5 个其他按键（上、下、左、右、确定）。请先「补录按键」或换一颗触发键。`;
+    return tf(
+      "除当前触发键外，这只遥控器仅学了 {usable} 个可用按键；鼠标移动模式至少需要 5 个其他按键（上、下、左、右、确定）。请先「补录按键」或换一颗触发键。",
+      "Besides the opener key, this remote only has {usable} usable learned keys; Mouse Move Mode requires at least 5 other keys (Up, Down, Left, Right, OK). Learn more keys or pick a different opener.",
+      { usable }
+    );
   }
   const bindings = initialMouseMoveBindings(buttons, saved, openerId);
   const missing = missingMouseMoveSlots(bindings);
@@ -139,10 +144,22 @@ export function mouseMoveStatus(
   );
   if (missing.length === 0) {
     return hasSaved
-      ? "鼠标移动控制键已设置（方向键移动/长按加速，确定键左击/长按拖拽/连按双击），可点下方按钮调整。"
-      : "已自动识别上、下、左、右与确定键，请点下方按钮确认键位。";
+      ? tr(
+          "鼠标移动控制键已设置（方向键移动/长按加速，确定键左击/长按拖拽/连按双击），可点下方按钮调整。",
+          "Mouse Move controls configured (D-pad moves / hold accelerates; OK clicks / holds to drag / double-clicks). Click below to adjust."
+        )
+      : tr(
+          "已自动识别上、下、左、右与确定键，请点下方按钮确认键位。",
+          "Auto-detected Up, Down, Left, Right, and OK keys. Click below to confirm."
+        );
   }
-  return `已自动识别 ${MOUSE_MOVE_REQUIRED_SLOTS.length - missing.length} / 5 个控制键，还缺「${missing
-    .map((s) => MOUSE_MOVE_SLOT_NAMES[s])
-    .join("、")}」，请点下方按钮补选。`;
+  const sep = tr("、", ", ");
+  return tf(
+    "已自动识别 {found} / 5 个控制键，还缺「{missing}」，请点下方按钮补选。",
+    "Auto-detected {found} / 5 control keys; missing {missing}. Click below to assign.",
+    {
+      found: MOUSE_MOVE_REQUIRED_SLOTS.length - missing.length,
+      missing: missing.map((s) => MOUSE_MOVE_SLOT_NAMES[s]).join(sep),
+    }
+  );
 }

@@ -8,6 +8,8 @@
 
 import { useEffect, useState } from "react";
 import { ONBOARDING_COPY } from "../copy";
+import { useI18n } from "../i18n";
+import { localizeDeviceName, localizeHealthHint } from "../i18n/backend";
 import type {
   DetectedDevice,
   PermissionsSnapshot,
@@ -159,24 +161,25 @@ export function OnboardingModal({
   onFinishToVoice,
   onClose,
 }: OnboardingModalProps) {
+  const { tr, tf } = useI18n();
   const steps: { id: StepKind; label: string }[] = isMac
     ? [
-        { id: "mac_perms", label: "系统授权" },
-        { id: "remote", label: "添加遥控器" },
-        { id: "verify", label: "按一下测试" },
-        { id: "done", label: "开始使用" },
+        { id: "mac_perms", label: tr("系统授权", "Permissions") },
+        { id: "remote", label: tr("添加遥控器", "Add Remote") },
+        { id: "verify", label: tr("按一下测试", "Key Test") },
+        { id: "done", label: tr("开始使用", "Ready") },
       ]
     : isWin
       ? [
-          { id: "remote", label: "添加遥控器" },
-          { id: "win_setup", label: "组件确认" },
-          { id: "verify", label: "按一下测试" },
-          { id: "done", label: "开始使用" },
+          { id: "remote", label: tr("添加遥控器", "Add Remote") },
+          { id: "win_setup", label: tr("组件确认", "Components") },
+          { id: "verify", label: tr("按一下测试", "Key Test") },
+          { id: "done", label: tr("开始使用", "Ready") },
         ]
       : [
-          { id: "remote", label: "添加遥控器" },
-          { id: "verify", label: "按一下测试" },
-          { id: "done", label: "开始使用" },
+          { id: "remote", label: tr("添加遥控器", "Add Remote") },
+          { id: "verify", label: tr("按一下测试", "Key Test") },
+          { id: "done", label: tr("开始使用", "Ready") },
         ];
 
   const [stepIdx, setStepIdx] = useState(
@@ -244,7 +247,7 @@ export function OnboardingModal({
       className="rh-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="快速上手引导"
+      aria-label={tr("快速上手引导", "Quick Setup Guide")}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -252,15 +255,15 @@ export function OnboardingModal({
       <div className="rh-modal-card rh-guide-modal">
         <div className="rh-modal-head">
           <div>
-            <h3 className="rh-modal-title">10RemoteHub · 快速上手</h3>
+            <h3 className="rh-modal-title">{tr("10RemoteHub · 快速上手", "10RemoteHub · Quick Setup")}</h3>
             <div className="rh-card-caption">
               {isMac
-                ? "macOS 安装包已内置全部组件，只需按下面几步确认即可使用"
-                : "按下面几步完成遥控器接入与验证，随时可跳过或重新打开"}
+                ? tr("macOS 安装包已内置全部组件，只需按下面几步确认即可使用", "All macOS components are bundled — confirm these steps to get started")
+                : tr("按下面几步完成遥控器接入与验证，随时可跳过或重新打开", "Follow these steps to connect and verify your remote (skip or reopen anytime)")}
             </div>
           </div>
           <button type="button" className="rh-btn is-sm is-quiet" onClick={onClose}>
-            稍后再说
+            {tr("稍后再说", "Later")}
           </button>
         </div>
 
@@ -268,7 +271,7 @@ export function OnboardingModal({
         <ol
           className="rh-stepper"
           style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}
-          aria-label="上手步骤"
+          aria-label={tr("上手步骤", "Setup steps")}
         >
           {steps.map((s, idx) => {
             const done =
@@ -297,7 +300,7 @@ export function OnboardingModal({
           {current.id === "mac_perms" && (
             <div className="rh-card-body">
               <div className="rh-guide-heading">
-                {macAllPermsOk ? "系统授权已全部就绪" : "第 1 步：开启 macOS 系统授权"}
+                {macAllPermsOk ? tr("系统授权已全部就绪", "All System Permissions Granted") : tr("第 1 步：开启 macOS 系统授权", "Step 1: Enable macOS Permissions")}
               </div>
               <p className="rh-card-caption">{ONBOARDING_COPY.macPermIntro}</p>
 
@@ -308,36 +311,36 @@ export function OnboardingModal({
                       <span className={`rh-check-badge ${accessOk ? "is-ok" : ""}`}>
                         {accessOk ? "✓" : "1"}
                       </span>
-                      <span>辅助功能权限</span>
-                      <span className="rh-tag-required">必做</span>
+                      <span>{tr("辅助功能权限", "Accessibility")}</span>
+                      <span className="rh-tag-required">{tr("必做", "Required")}</span>
                     </div>
                     <div className="rh-guide-item-actions">
                       <StatusPill tone={accessOk ? "ok" : "bad"}>
-                        {accessOk ? "已授权" : "未授权"}
+                        {accessOk ? tr("已授权", "Granted") : tr("未授权", "Not Granted")}
                       </StatusPill>
                       {!accessOk && (
                         <>
                           <button
                             type="button"
                             className="rh-btn is-sm"
-                            title="清除旧版本失效的辅助功能记录并重新添加当前版本"
+                            title={tr("清除旧版本失效的辅助功能记录并重新添加当前版本", "Reset stale Accessibility entry from an older version")}
                             onClick={() => onOpenPermission("reset_accessibility")}
                           >
-                            已勾选仍未生效？
+                            {tr("已勾选仍未生效？", "Still not working?")}
                           </button>
                           <button
                             type="button"
                             className="rh-btn is-sm is-primary"
                             onClick={() => onOpenPermission("accessibility")}
                           >
-                            前往授权
+                            {tr("前往授权", "Grant")}
                           </button>
                         </>
                       )}
                     </div>
                   </div>
                   <div className="rh-card-caption">
-                    用于替你执行快捷键、切换应用、点击控件与输入文字。
+                    {tr("用于替你执行快捷键、切换应用、点击控件与输入文字。", "Needed to send shortcuts, switch apps, click UI elements, and type text.")}
                   </div>
                 </div>
 
@@ -347,36 +350,39 @@ export function OnboardingModal({
                       <span className={`rh-check-badge ${inputOk ? "is-ok" : ""}`}>
                         {inputOk ? "✓" : "2"}
                       </span>
-                      <span>输入监控权限</span>
-                      <span className="rh-tag-required">必做</span>
+                      <span>{tr("输入监控权限", "Input Monitoring")}</span>
+                      <span className="rh-tag-required">{tr("必做", "Required")}</span>
                     </div>
                     <div className="rh-guide-item-actions">
                       <StatusPill tone={inputOk ? "ok" : "bad"}>
-                        {inputOk ? "已授权" : "未授权"}
+                        {inputOk ? tr("已授权", "Granted") : tr("未授权", "Not Granted")}
                       </StatusPill>
                       {!inputOk && (
                         <>
                           <button
                             type="button"
                             className="rh-btn is-sm"
-                            title="清除旧版本失效的输入监控记录并重新添加当前版本"
+                            title={tr("清除旧版本失效的输入监控记录并重新添加当前版本", "Reset stale Input Monitoring entry from an older version")}
                             onClick={() => onOpenPermission("reset_input_monitoring")}
                           >
-                            已勾选仍未生效？
+                            {tr("已勾选仍未生效？", "Still not working?")}
                           </button>
                           <button
                             type="button"
                             className="rh-btn is-sm is-primary"
                             onClick={() => onOpenPermission("input_monitoring")}
                           >
-                            前往授权
+                            {tr("前往授权", "Grant")}
                           </button>
                         </>
                       )}
                     </div>
                   </div>
                   <div className="rh-card-caption">
-                    用于读取通用 USB 与蓝牙遥控器的实体按键信号（部分系统版本授权后需重启一次应用生效）。
+                    {tr(
+                      "用于读取通用 USB 与蓝牙遥控器的实体按键信号（部分系统版本授权后需重启一次应用生效）。",
+                      "Needed to read key events from standard USB and Bluetooth remotes (some macOS versions require restarting the app)."
+                    )}
                   </div>
                 </div>
               </div>
@@ -389,13 +395,13 @@ export function OnboardingModal({
                   style={{ flexShrink: 0 }}
                   onClick={() => onOpenPermission("reveal_app")}
                 >
-                  在访达中显示应用
+                  {tr("在访达中显示应用", "Reveal in Finder")}
                 </button>
               </div>
 
               {micOk && (
                 <div className="rh-card-caption">
-                  ✓ 虚拟麦克风组件已随安装包自动就绪，无需额外安装。
+                  {tr("✓ 虚拟麦克风组件已随安装包自动就绪，无需额外安装。", "✓ Virtual microphone driver is already installed and ready.")}
                 </div>
               )}
             </div>
@@ -405,13 +411,16 @@ export function OnboardingModal({
             <div className="rh-card-body">
               <div className="rh-guide-heading">
                 {hasRemotes
-                  ? `已就绪：${activeRemote?.name ?? remotes[0].name}`
+                  ? tf("已就绪：{name}", "Ready: {name}", { name: activeRemote?.name ?? remotes[0].name })
                   : isMac
-                    ? "第 2 步：添加或恢复你的遥控器"
-                    : "第 1 步：添加或恢复你的遥控器"}
+                    ? tr("第 2 步：添加或恢复你的遥控器", "Step 2: Add or Restore Your Remote")
+                    : tr("第 1 步：添加或恢复你的遥控器", "Step 1: Add or Restore Your Remote")}
               </div>
               <p className="rh-card-caption">
-                插入 USB 接收器或连接蓝牙遥控器后，点下方「添加遥控器」导入照片并学习按键；如果之前保存过配置备份，可直接一键恢复。
+                {tr(
+                  "插入 USB 接收器或连接蓝牙遥控器后，点下方「添加遥控器」导入照片并学习按键；如果之前保存过配置备份，可直接一键恢复。",
+                  "Plug in your USB receiver or connect a Bluetooth remote, then click Add Remote to import a photo and learn keys — or restore a previous backup."
+                )}
               </p>
 
               <div className={`rh-guide-item ${hasRemotes ? "is-ok" : ""}`}>
@@ -422,8 +431,8 @@ export function OnboardingModal({
                     </span>
                     <span>
                       {hasRemotes
-                        ? `当前已保存 ${remotes.length} 只遥控器`
-                        : "还没有添加遥控器"}
+                        ? tf("当前已保存 {n} 只遥控器", "{n} remote(s) saved", { n: remotes.length })
+                        : tr("还没有添加遥控器", "No remote added yet")}
                     </span>
                   </div>
                   <div className="rh-guide-item-actions">
@@ -432,21 +441,21 @@ export function OnboardingModal({
                       className="rh-btn is-sm"
                       onClick={onOpenImportBackup}
                     >
-                      从备份导入…
+                      {tr("从备份导入…", "Import Backup…")}
                     </button>
                     <button
                       type="button"
                       className="rh-btn is-sm is-primary"
                       onClick={onOpenAddRemote}
                     >
-                      {hasRemotes ? "再添加一只" : "+ 添加遥控器"}
+                      {hasRemotes ? tr("再添加一只", "Add Another") : tr("+ 添加遥控器", "+ Add Remote")}
                     </button>
                   </div>
                 </div>
                 <div className="rh-card-caption">
                   {hasRemotes
-                    ? `正在使用「${activeRemote?.name ?? remotes[0].name}」，直接点下一步验证按键即可。`
-                    : "支持导入完整备份（含照片与按键原始报文）或旧版配置文件。"}
+                    ? tf("正在使用「{name}」，直接点下一步验证按键即可。", "Using \"{name}\" — click Next to test a button press.", { name: activeRemote?.name ?? remotes[0].name })
+                    : tr("支持导入完整备份（含照片与按键原始报文）或旧版配置文件。", "Supports full backups (including photos and raw key packets) or legacy 0.3.x configs.")}
                 </div>
               </div>
             </div>
@@ -454,7 +463,7 @@ export function OnboardingModal({
 
           {current.id === "win_setup" && (
             <div className="rh-card-body">
-              <div className="rh-guide-heading">第 2 步：接管接收器，确认虚拟麦克风</div>
+              <div className="rh-guide-heading">{tr("第 2 步：接管接收器，确认虚拟麦克风", "Step 2: Receiver Takeover & Virtual Mic")}</div>
               <p className="rh-card-caption">{ONBOARDING_COPY.winSetupIntro}</p>
 
               <div className="rh-guide-list">
@@ -464,30 +473,30 @@ export function OnboardingModal({
                       <span className={`rh-check-badge ${exclusiveOk ? "is-ok" : ""}`}>
                         {exclusiveOk ? "✓" : "1"}
                       </span>
-                      <span>接管接收器</span>
+                      <span>{tr("接管接收器", "USB Receiver Takeover")}</span>
                       {receiverNeeded ? (
-                        <span className="rh-tag-required">必需</span>
+                        <span className="rh-tag-required">{tr("必需", "Required")}</span>
                       ) : (
-                        <span className="rh-tag-optional">未插接收器</span>
+                        <span className="rh-tag-optional">{tr("未插接收器", "No Receiver")}</span>
                       )}
                     </div>
                     <div className="rh-guide-item-actions">
                       {usbDevices.length > 1 && onSelectUsbDevice && (
                         <select
                           className="rh-select is-sm"
-                          aria-label="选择要接管的接收器"
+                          aria-label={tr("选择要接管的接收器", "Select USB receiver to take over")}
                           value={selectedUsbDeviceId}
                           onChange={(e) => onSelectUsbDevice(e.target.value)}
                         >
                           {usbDevices.map((d) => (
                             <option key={d.id} value={d.id}>
-                              {d.name}
+                              {localizeDeviceName(d.name)}
                             </option>
                           ))}
                         </select>
                       )}
                       <StatusPill tone={exclusiveOk ? "ok" : "accent"}>
-                        {exclusiveOk ? "已接管" : "未接管"}
+                        {exclusiveOk ? tr("已接管", "Taken Over") : tr("未接管", "Not Taken Over")}
                       </StatusPill>
                       {!exclusiveOk && receiverNeeded && (
                         <button
@@ -496,14 +505,21 @@ export function OnboardingModal({
                           disabled={exclusiveBusy}
                           onClick={() => void onEnableExclusive()}
                         >
-                          {exclusiveBusy ? "正在接管…" : "开启接管"}
+                          {exclusiveBusy ? tr("正在接管…", "Taking Over…") : tr("开启接管", "Take Over")}
                         </button>
                       )}
                     </div>
                   </div>
                   <div className="rh-card-caption">
-                    {receiverNeeded ? "" : "没有检测到 USB 接收器；只用蓝牙遥控器时不需要这一步，插上接收器后会自动出现。"}
-                    {receiverNeeded && "App 接管接收器后才能读到全部按键和遥控器麦克风，按键也不会再同时触发原来的系统功能（比如调音量）。安装时插着接收器会自动接管；没插的话点右侧，确认一次管理员授权即可。卸载时自动还原。"}
+                    {receiverNeeded
+                      ? tr(
+                          "App 接管接收器后才能读到全部按键和遥控器麦克风，按键也不会再同时触发原来的系统功能（比如调音量）。安装时插着接收器会自动接管；没插的话点右侧，确认一次管理员授权即可。卸载时自动还原。",
+                          "Takeover lets the app read all keys and remote mic audio without triggering default OS actions (like volume). Click Take Over and approve the admin prompt once; automatically restored on uninstall."
+                        )
+                      : tr(
+                          "没有检测到 USB 接收器；只用蓝牙遥控器时不需要这一步，插上接收器后会自动出现。",
+                          "No USB receiver detected — skip this step if you only use Bluetooth remotes."
+                        )}
                   </div>
                 </div>
 
@@ -513,12 +529,12 @@ export function OnboardingModal({
                       <span className={`rh-check-badge ${micOk ? "is-ok" : ""}`}>
                         {micOk ? "✓" : "2"}
                       </span>
-                      <span>虚拟麦克风（VB-CABLE）</span>
-                      <span className="rh-tag-optional">已内置 · 捐赠软件</span>
+                      <span>{tr("虚拟麦克风（VB-CABLE）", "Virtual Microphone (VB-CABLE)")}</span>
+                      <span className="rh-tag-optional">{tr("已内置 · 捐赠软件", "Bundled · Donationware")}</span>
                     </div>
                     <div className="rh-guide-item-actions">
                       <StatusPill tone={micOk ? "ok" : "neutral"}>
-                        {micOk ? "已就绪" : "待安装"}
+                        {micOk ? tr("已就绪", "Ready") : tr("待安装", "Not Installed")}
                       </StatusPill>
                       {!micOk && onInstallVirtualMic && (
                         <button
@@ -527,7 +543,7 @@ export function OnboardingModal({
                           disabled={virtualMicBusy}
                           onClick={() => void onInstallVirtualMic()}
                         >
-                          {virtualMicBusy ? "正在安装…" : "一键安装内置虚拟麦克风"}
+                          {virtualMicBusy ? tr("正在安装…", "Installing…") : tr("一键安装内置虚拟麦克风", "Install Bundled VB-CABLE")}
                         </button>
                       )}
                       <button
@@ -535,19 +551,23 @@ export function OnboardingModal({
                         className="rh-link-btn"
                         onClick={() => onOpenPermission("vbcable")}
                       >
-                        VB-CABLE 官网（捐赠支持）
+                        {tr("VB-CABLE 官网（捐赠支持）", "VB-CABLE Website (Donationware)")}
                       </button>
                     </div>
                   </div>
                   <div className="rh-card-caption">
                     {micOk
-                      ? "已随安装包自动就绪（由 VB-Audio 捐赠软件 www.vb-cable.com 原样提供，安装时已自动保留你原有的默认扬声器与麦克风）。"
-                      : "安装包已内置官方原版 VB-CABLE（来自 www.vb-cable.com 捐赠软件），点上方按钮即可一键补装并自动保护原默认扬声器与麦克风；如刚安装完未生效，重启一次电脑即可。"}
+                      ? tr(
+                          "已随安装包自动就绪（由 VB-Audio 捐赠软件 www.vb-cable.com 原样提供，安装时已自动保留你原有的默认扬声器与麦克风）。",
+                          "Installed and ready (official VB-Audio donationware from www.vb-cable.com; your existing default speaker and mic were preserved)."
+                        )
+                      : tr(
+                          "安装包已内置官方原版 VB-CABLE（来自 www.vb-cable.com 捐赠软件），点上方按钮即可一键补装并自动保护原默认扬声器与麦克风；如刚安装完未生效，重启一次电脑即可。",
+                          "Official VB-CABLE is bundled — click above to install while preserving your default audio devices (restart Windows if newly installed)."
+                        )}
                   </div>
                 </div>
 
-                {/* Counted by evaluateOnboardingReadiness too: without it the sidebar said 「还差 1 步」
-                    while this page showed everything done. */}
                 {needsRemoteMic && remoteHasVoiceProto && (
                   <div className={`rh-guide-item ${voiceChannelReady ? "is-ok" : ""}`}>
                     <div className="rh-guide-item-head">
@@ -555,23 +575,30 @@ export function OnboardingModal({
                         <span className={`rh-check-badge ${voiceChannelReady ? "is-ok" : ""}`}>
                           {voiceChannelReady ? "✓" : "3"}
                         </span>
-                        <span>遥控器麦克风通道</span>
+                        <span>{tr("遥控器麦克风通道", "Remote Microphone Channel")}</span>
                       </div>
                       <div className="rh-guide-item-actions">
                         <StatusPill tone={voiceChannelReady ? "ok" : "warn"}>
-                          {voiceChannelReady ? "已接通" : "未接通"}
+                          {voiceChannelReady ? tr("已接通", "Connected") : tr("未接通", "Unavailable")}
                         </StatusPill>
                         {!voiceChannelReady && (
                           <button type="button" className="rh-btn is-sm" onClick={() => void onPollStatus()}>
-                            重新检测
+                            {tr("重新检测", "Re-detect")}
                           </button>
                         )}
                       </div>
                     </div>
                     <div className="rh-card-caption">
                       {voiceChannelReady
-                        ? "已接通，按住遥控器的语音键就能说话。"
-                        : `${(status && "hint" in status.voice && status.voice.hint) || "遥控器麦克风通道还没打开。"} 拔插接收器后点「重新检测」；仍不行时到「通用设置」点「复制诊断信息给 AI」并「导出日志」，发给开发者。按键不受影响。`}
+                        ? tr("已接通，按住遥控器的语音键就能说话。", "Connected — hold the voice key to speak.")
+                        : `${
+                            status && "hint" in status.voice
+                              ? localizeHealthHint(status.voice.code, status.voice.hint)
+                              : tr("遥控器麦克风通道还没打开。", "Remote mic channel is not open yet.")
+                          } ${tr(
+                            "拔插接收器后点「重新检测」；仍不行时到「通用设置」点「复制诊断信息给 AI」并「导出日志」，发给开发者。按键不受影响。",
+                            "Unplug/replug the receiver and click Re-detect; if still unavailable, copy diagnostics and export logs in Settings. Keys are unaffected."
+                          )}`}
                     </div>
                   </div>
                 )}
@@ -581,7 +608,7 @@ export function OnboardingModal({
 
           {current.id === "verify" && (
             <div className="rh-card-body">
-              <div className="rh-guide-heading">第 3 步：按一下遥控器实测</div>
+              <div className="rh-guide-heading">{tr("第 3 步：按一下遥控器实测", "Step 3: Live Button Test")}</div>
               <p className="rh-card-caption">{ONBOARDING_COPY.verifyIntro}</p>
 
               <div className={`rh-verify-stage ${verifiedKeyName ? "is-verified" : ""}`}>
@@ -591,15 +618,23 @@ export function OnboardingModal({
                 <div className="rh-verify-text">
                   <div className="rh-setting-title">
                     {verifiedKeyName
-                      ? `已收到「${verifiedKeyName}」按键信号`
-                      : "等待按下遥控器任意按键…"}
+                      ? tf("已收到「{key}」按键信号", "Received \"{key}\" button press!", { key: verifiedKeyName })
+                      : tr("等待按下遥控器任意按键…", "Waiting for any button press…")}
                   </div>
                   <div className="rh-card-caption">
                     {verifiedKeyName
-                      ? `已确认收到「${verifiedKeyName}」实体按键信号。按键通道：${status?.keys.state === "ready" ? "已就绪" : "请确认接收器模式"}；虚拟麦克风：${micOk ? "已就绪" : "未就绪（仅遥控器麦需要）"}。`
+                      ? tf(
+                          "已确认收到「{key}」实体按键信号。按键通道：{keysState}；虚拟麦克风：{micState}。",
+                          "Verified signal from \"{key}\". Keys: {keysState}; Virtual mic: {micState}.",
+                          {
+                            key: verifiedKeyName,
+                            keysState: status?.keys.state === "ready" ? tr("已就绪", "Ready") : tr("请确认接收器模式", "Check receiver mode"),
+                            micState: micOk ? tr("已就绪", "Ready") : tr("未就绪（仅遥控器麦需要）", "Not ready (remote mic only)"),
+                          }
+                        )
                       : hasRemotes
-                        ? "拿起遥控器随便按一下已录入的键，这里会立刻变成绿色。"
-                        : "请先回到上一步添加遥控器，或点「下一步」稍后再测。"}
+                        ? tr("拿起遥控器随便按一下已录入的键，这里会立刻变成绿色。", "Press any learned key on your remote — this indicator will turn green immediately.")
+                        : tr("请先回到上一步添加遥控器，或点「下一步」稍后再测。", "Go back to add a remote first, or click Next to test later.")}
                   </div>
                 </div>
               </div>
@@ -608,17 +643,20 @@ export function OnboardingModal({
 
           {current.id === "done" && (
             <div className="rh-card-body">
-              <div className="rh-guide-heading">准备完成，现在就可以用了</div>
+              <div className="rh-guide-heading">{tr("准备完成，现在就可以用了", "All Set — Ready to Use")}</div>
               <div className="rh-guide-list">
                 <div className="rh-guide-item is-ok">
                   <div className="rh-guide-item-head">
                     <div className="rh-guide-item-title">
                       <span className="rh-check-badge is-ok">1</span>
-                      <span>配置每个按键的功能</span>
+                      <span>{tr("配置每个按键的功能", "Customize Every Key")}</span>
                     </div>
                   </div>
                   <div className="rh-card-caption">
-                    进入「按键映射」，点击遥控器照片上的任意按键或引线，即可一键设置单击、双击、长按以及不同软件的专属按键层。
+                    {tr(
+                      "进入「按键映射」，点击遥控器照片上的任意按键或引线，即可一键设置单击、双击、长按以及不同软件的专属按键层。",
+                      "Open Key Mapping and click any button or callout on the photo to assign Tap, Double-Tap, Hold, and per-app overrides."
+                    )}
                   </div>
                 </div>
 
@@ -626,7 +664,7 @@ export function OnboardingModal({
                   <div className="rh-guide-item-head">
                     <div className="rh-guide-item-title">
                       <span className="rh-check-badge">2</span>
-                      <span>可选：配置语音输入</span>
+                      <span>{tr("可选：配置语音输入", "Optional: Set Up Voice Input")}</span>
                     </div>
                   </div>
                   <div className="rh-card-caption">{ONBOARDING_COPY.voiceOutro}</div>
@@ -639,7 +677,7 @@ export function OnboardingModal({
         {/* Footer navigation */}
         <div className="rh-modal-footer">
           <span className="rh-card-caption">
-            步骤 {stepIdx + 1} / {steps.length}
+            {tf("步骤 {cur} / {total}", "Step {cur} of {total}", { cur: stepIdx + 1, total: steps.length })}
           </span>
           <div className="rh-modal-footer-right">
             {stepIdx > 0 && (
@@ -648,20 +686,20 @@ export function OnboardingModal({
                 className="rh-btn"
                 onClick={() => setStepIdx((i) => Math.max(0, i - 1))}
               >
-                上一步
+                {tr("上一步", "Back")}
               </button>
             )}
             {current.id === "done" ? (
               <>
                 <button type="button" className="rh-btn" onClick={onFinishToVoice}>
-                  前往语音设置
+                  {tr("前往语音设置", "Voice Settings")}
                 </button>
                 <button
                   type="button"
                   className="rh-btn is-primary"
                   onClick={onFinishToMapping}
                 >
-                  进入按键映射
+                  {tr("进入按键映射", "Open Key Mapping")}
                 </button>
               </>
             ) : (
@@ -670,7 +708,7 @@ export function OnboardingModal({
                 className="rh-btn is-primary"
                 onClick={() => setStepIdx((i) => Math.min(steps.length - 1, i + 1))}
               >
-                下一步
+                {tr("下一步", "Next")}
               </button>
             )}
           </div>
