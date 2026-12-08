@@ -145,6 +145,16 @@ pub fn mac_modifier_flag(name: &str) -> u64 {
     }
 }
 
+/// Inherent CoreGraphics flags that real macOS keyboards attach to arrow keys
+/// (`kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn`). Global hotkey
+/// listeners that match full `NSEventModifierFlags` require these bits on arrow chords.
+pub fn mac_inherent_key_flags(name: &str) -> u64 {
+    match name {
+        "left" | "right" | "down" | "up" => 0x0020_0000 | 0x0080_0000,
+        _ => 0,
+    }
+}
+
 /// Bitmask index for each tracked held modifier key (`send_keys` -> `tap_keys` inheritance).
 pub fn mac_modifier_bit(name: &str) -> u32 {
     match name {
@@ -312,7 +322,7 @@ mod native {
             } else {
                 cur
             };
-            let held = mac_flags_from_held_bits(next_bits);
+            let held = mac_flags_from_held_bits(next_bits) | mac_inherent_key_flags(k);
             unsafe {
                 let ev = CGEventCreateKeyboardEvent(ptr::null(), vk, down);
                 if ev.is_null() {
@@ -369,6 +379,7 @@ mod native {
         }
         for mk in main_keys {
             let vk = mac_vk_code(mk).ok_or_else(|| format!("macOS 不支持此按键：{mk}"))?;
+            let key_flags = flags | mac_inherent_key_flags(mk);
             unsafe {
                 let down = CGEventCreateKeyboardEvent(ptr::null(), vk, true);
                 let up = CGEventCreateKeyboardEvent(ptr::null(), vk, false);
@@ -381,8 +392,8 @@ mod native {
                     }
                     return Err("无法发送组合键，请确认已授予辅助功能权限".to_string());
                 }
-                CGEventSetFlags(down, flags);
-                CGEventSetFlags(up, flags);
+                CGEventSetFlags(down, key_flags);
+                CGEventSetFlags(up, key_flags);
                 CGEventPost(K_CG_HID_EVENT_TAP, down);
                 if held_flags != 0 {
                     std::thread::sleep(Duration::from_millis(25));
@@ -1016,5 +1027,15 @@ mod tests {
             mac_modifier_flag("cmd") | mac_modifier_flag("shift")
         );
         assert_eq!(mac_flags_from_held_bits(cmd_bit & !cmd_bit), 0);
+    }
+
+    #[test]
+    fn arrow_keys_carry_numeric_pad_and_function_flags() {
+        let expected = 0x0020_0000 | 0x0080_0000;
+        for dir in ["left", "right", "up", "down"] {
+            assert_eq!(mac_inherent_key_flags(dir), expected);
+        }
+        assert_eq!(mac_inherent_key_flags("space"), 0);
+        assert_eq!(mac_inherent_key_flags("l"), 0);
     }
 }
