@@ -36,7 +36,7 @@ fn main() {
     let server = Server::with_bind_host(
         cfg,
         None,
-        "1.0.0-alpha.61",
+        "1.0.0-alpha.62",
         "127.0.0.1",
         platform,
         Arc::new(NullVoiceSink),

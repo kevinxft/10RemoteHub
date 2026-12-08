@@ -4,6 +4,15 @@
 
 ---
 
+## [1.0.0-alpha.62] - 2026-12-09（测试版）
+
+- **修复 Windows Electron 应用「学习输入框 / 聊天记录区域 / 界面控件」悬停捕捉失效（Issue #19，Windows）**：
+  - 将 `exe:<名>.exe` ↔ `exe:<名>-app.exe`（及 `wechat.exe` ↔ `weixin.exe`）进程别名互通补齐到鼠标悬停捕捉（`probe_composer` / `probe_history_area` / `probe_ui_element`）、界面控件与菜单栏动作执行守卫、手机扫码遥控语音前聚焦以及设置界面「最近一次状态」回显；修复列表填启动器 `WorkBuddy.exe` 而实际窗口运行在 `WorkBuddy-app.exe` 时悬停探测一直被丢弃超时的问题。
+  - 统一「学习输入框」悬停探测与窗口输入框扫描逻辑：鼠标悬停目标窗口时自动唤醒 Chromium / Electron 惰性 UIA 辅助功能树（无需先手动点击切换窗口）；当 `ElementFromPoint` 落在输入框上层占位文字或紧凑外层输入容器 `div`（`≤ 280px`）上时自动回退命中内部 `AXTextField` / 自定义 `textbox` 输入框，并扩展兼容 `Custom / Pane / ComboBox` 的 ARIA `textbox|searchbox|combobox` 与可写 `ValuePattern` 控件。
+- **Android 主界面升级为引线多手势卡片视图（Android）**：告别原先盖在遥控器按键上的 2 字圆点缩写与仅显示单击，改为与桌面端一致的遥控器原图无遮挡 + 左右防交叉引线卡片布局，直接完整显示每颗按键的 `单击 / 双击 / 长按` 大白话动作名称，并在切换应用专属层标签时高亮蓝色专属卡片。
+
+---
+
 ## [1.0.0-alpha.61] - 2026-12-08（测试版）
 
 - **桌面端遥控器画布支持多手势分行展示（PR #17 + 双语适配，macOS / Windows / Linux）**：为每个已配动作的按键单独展示 `单击 / 双击 / 长按`（英文 `Tap / 2× / Hold`）低饱和微标签与动作内容，多手势卡片按行数自动排布防重叠，告别旧版拼在一行被省略号截断的问题。

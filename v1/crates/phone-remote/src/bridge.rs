@@ -420,12 +420,22 @@ impl VoiceSink for RemoteHubPhoneVoiceSink {
         };
         if auto_focus {
             if let Some(fg) = self.backend.foreground_app_id() {
-                if let Some((app_id, entry)) = chat_apps
+                let matched_entry = if let Some((_, exact)) = chat_apps
                     .iter()
-                    .find(|(k, e)| e.enabled && k.eq_ignore_ascii_case(&fg))
+                    .find(|(k, _)| k.eq_ignore_ascii_case(&fg))
                 {
+                    exact.enabled.then_some(exact)
+                } else {
+                    chat_apps
+                        .iter()
+                        .find(|(k, e)| {
+                            e.enabled && remotehub_runtime::engine::exe_app_id_alias_matches(k, &fg)
+                        })
+                        .map(|(_, e)| e)
+                };
+                if let Some(entry) = matched_entry {
                     let spec = (entry.mode == "manual").then_some(entry.spec.as_ref()).flatten();
-                    self.backend.chat_focus_for_voice(Some(app_id), spec);
+                    self.backend.chat_focus_for_voice(Some(&fg), spec);
                 } else if remotehub_runtime::engine::is_known_chat_app(&fg) {
                     self.backend.chat_focus_for_voice(Some(&fg), None);
                 }

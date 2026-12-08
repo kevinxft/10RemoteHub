@@ -2,7 +2,7 @@
 
 # Security Policy
 
-Active development is on the `1.0.0-alpha.x` line (currently `1.0.0-alpha.61`+); the previous stable release `0.3.1` remains as a maintenance baseline. Please specify the exact version number and operating system in any vulnerability report.
+Active development is on the `1.0.0-alpha.x` line (currently `1.0.0-alpha.62`+); the previous stable release `0.3.1` remains as a maintenance baseline. Please specify the exact version number and operating system in any vulnerability report.
 
 **Never post secrets, personal keybindings/text macros, audio recordings, full configs, or logs containing personal file paths in public issues.** A vulnerability report should include affected versions, platforms, minimal reproduction steps, and impact, with sensitive details shared privately.
 

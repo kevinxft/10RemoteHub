@@ -214,7 +214,7 @@ export async function fetchDiagnosticsBundle(): Promise<DiagnosticsBundle> {
     return tauriInvoke<DiagnosticsBundle>("get_diagnostics_bundle");
   }
   return {
-    version: "1.0.0-alpha.61",
+    version: "1.0.0-alpha.62",
     platform: "preview",
     source_status: PREVIEW_STATUS,
     recent_events: [],
@@ -793,7 +793,7 @@ export async function exportRemoteBackupJson(remoteId?: string): Promise<string>
     {
       format: "10remotehub.backup.v1",
       schema_version: 2,
-      app_version: "1.0.0-alpha.61",
+      app_version: "1.0.0-alpha.62",
       exported_at: Math.floor(Date.now() / 1000),
       scope: isSingle ? "remote" : "library",
       active: remotes[0]?.id ?? "",
@@ -969,7 +969,7 @@ const PREVIEW_QR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 
 let previewPhoneState: PhoneRemoteOverview = {
   enabled: false,
   running: false,
-  version: "1.0.0-alpha.61",
+  version: "1.0.0-alpha.62",
   os: "macos",
   hostname: "MacBook",
   host_ip: "192.0.2.10",

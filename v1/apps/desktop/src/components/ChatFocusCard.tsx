@@ -26,6 +26,52 @@ interface ChatFocusCardProps {
   onSyncVoiceAutoFocus?: (enabled: boolean) => void;
 }
 
+const GENERIC_ELECTRON_STEMS: ReadonlySet<string> = new Set([
+  "app",
+  "main",
+  "client",
+  "desktop",
+  "launcher",
+  "updater",
+  "setup",
+  "helper",
+]);
+
+function exeAppAliasMatches(a: string, b: string): boolean {
+  const al = a.trim().toLowerCase();
+  const bl = b.trim().toLowerCase();
+  if (al === bl) return true;
+  if (!al.startsWith("exe:") || !bl.startsWith("exe:") || !al.endsWith(".exe") || !bl.endsWith(".exe")) {
+    return false;
+  }
+  const sa = al.slice(4, -4);
+  const sb = bl.slice(4, -4);
+  if ((sa === "wechat" && sb === "weixin") || (sa === "weixin" && sb === "wechat")) {
+    return true;
+  }
+  const stripApp = (s: string) => (s.endsWith("-app") ? s.slice(0, -4) : null);
+  const baseA = stripApp(sa);
+  if (baseA && baseA === sb && baseA.length >= 3 && !GENERIC_ELECTRON_STEMS.has(baseA)) {
+    return true;
+  }
+  const baseB = stripApp(sb);
+  if (baseB && baseB === sa && baseB.length >= 3 && !GENERIC_ELECTRON_STEMS.has(baseB)) {
+    return true;
+  }
+  return false;
+}
+
+function lookupChatFocusStatus(
+  statuses: Record<string, ChatFocusStatusEntry>,
+  appId: string
+): ChatFocusStatusEntry | undefined {
+  if (statuses[appId]) return statuses[appId];
+  const entries = Object.entries(statuses);
+  const exact = entries.find(([k]) => k.toLowerCase() === appId.toLowerCase());
+  if (exact) return exact[1];
+  return entries.find(([k]) => exeAppAliasMatches(k, appId))?.[1];
+}
+
 export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
   const { tr, tf } = useI18n();
   const [config, setConfig] = useState<ChatFocusConfigData>({
@@ -444,22 +490,26 @@ export function ChatFocusCard({ onTell }: ChatFocusCardProps) {
                           ? tr("聊天记录区域：已学习", "History area: learned")
                           : tr("聊天记录区域：自动识别", "History area: auto")}
                       </div>
-                      {statuses[appId] && (
-                        <div
-                          className="rh-card-caption"
-                          style={{
-                            color: ["restored", "already"].includes(statuses[appId].code)
-                              ? "var(--good)"
-                              : ["manual_needed", "rebind", "unavailable"].includes(statuses[appId].code)
-                                ? "var(--warn)"
-                                : undefined,
-                          }}
-                        >
-                          {tf("最近一次：{msg}", "Last result: {msg}", {
-                            msg: localizeBackendMessage(statuses[appId].message),
-                          })}
-                        </div>
-                      )}
+                      {(() => {
+                        const st = lookupChatFocusStatus(statuses, appId);
+                        if (!st) return null;
+                        return (
+                          <div
+                            className="rh-card-caption"
+                            style={{
+                              color: ["restored", "already"].includes(st.code)
+                                ? "var(--good)"
+                                : ["manual_needed", "rebind", "unavailable"].includes(st.code)
+                                  ? "var(--warn)"
+                                  : undefined,
+                            }}
+                          >
+                            {tf("最近一次：{msg}", "Last result: {msg}", {
+                              msg: localizeBackendMessage(st.message),
+                            })}
+                          </div>
+                        );
+                      })()}
                       <label
                         className="rh-card-caption"
                         style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}

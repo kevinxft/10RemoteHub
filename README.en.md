@@ -4,7 +4,7 @@
 
 **Turn a TV set-top box remote, air mouse, or other physical remote — or your phone via WeChat QR scan — into a shortcut pad, touchpad, 9-key input device, and voice-input trigger on macOS and Windows.**
 
-> This is v1.0 (a ground-up Rust + Tauri rewrite), currently in alpha (`1.0.0-alpha.61`). The previous stable release is [0.3.1](https://github.com/yizhixiaoheigou/10RemoteHub/releases/tag/v0.3.1), with its source preserved under the [`v0.3.1` tag](https://github.com/yizhixiaoheigou/10RemoteHub/tree/v0.3.1). Existing `0.3.x` configurations load directly in 1.0 and migrate automatically.
+> This is v1.0 (a ground-up Rust + Tauri rewrite), currently in alpha (`1.0.0-alpha.62`). The previous stable release is [0.3.1](https://github.com/yizhixiaoheigou/10RemoteHub/releases/tag/v0.3.1), with its source preserved under the [`v0.3.1` tag](https://github.com/yizhixiaoheigou/10RemoteHub/tree/v0.3.1). Existing `0.3.x` configurations load directly in 1.0 and migrate automatically.
 >
 > **UI Language**: Built-in Chinese (`简体中文`) and English (`English`) UI — automatically matches your system language, and can be switched anytime in **Settings → Language**.
 

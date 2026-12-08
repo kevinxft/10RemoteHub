@@ -83,8 +83,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1677,7 +1679,7 @@ private fun MappingStageTab(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .padding(horizontal = if (state.photoLearningMode) 16.dp else 8.dp, vertical = 4.dp),
                 bitmap = photoBitmap,
                 bindings = active.bindings,
                 editingLayer = state.editingLayer,
@@ -1766,9 +1768,9 @@ private fun MappingStageTab(
                     } else if (pulseActive && state.lastKeyAction.isNotBlank()) {
                         "已触发：${state.lastKeyAction}"
                     } else if (editingLayer != null) {
-                        "「${editingLayer.appName}」层已覆盖 $assignedCount 键 · 点照片圆点设专属动作"
+                        "「${editingLayer.appName}」专属层已定制 $assignedCount 键 · 点卡片或按键即可修改"
                     } else {
-                        "已录 ${active.bindings.size} 键 · 已设动作 $assignedCount 键 · 点圆点可设单击/双击/长按"
+                        "已录 ${active.bindings.size} 键 · 已设 $assignedCount 键 · 点卡片即可设单击 / 双击 / 长按"
                     },
                     fontSize = 12.sp,
                     color = if (pulseActive && state.lastKeyAction.isNotBlank()) RhTokens.Good else RhTokens.InkSecondary,
@@ -1908,6 +1910,156 @@ private fun OnboardingStepLine(num: String, title: String, desc: String) {
     }
 }
 
+private data class GestureCalloutRow(
+    val badge: String,
+    val badgeBg: Color,
+    val badgeFg: Color,
+    val actionText: String,
+)
+
+private data class PreparedCalloutCard(
+    val binding: AndroidKeyBinding,
+    val posX: Float,
+    val posY: Float,
+    val rows: List<GestureCalloutRow>,
+    val isAppOverride: Boolean,
+    val isAssigned: Boolean,
+    val isLit: Boolean,
+)
+
+private fun plainCalloutActionLabel(spec: AndroidActionSpec): String = when (spec.action) {
+    AndroidKeyAction.NONE -> "未设置"
+    AndroidKeyAction.PASSTHROUGH -> "保持手机默认"
+    AndroidKeyAction.SCROLL_UP -> "上滑上一条"
+    AndroidKeyAction.SCROLL_DOWN -> "下滑下一条"
+    AndroidKeyAction.SWIPE_LEFT -> "左滑下一张"
+    AndroidKeyAction.SWIPE_RIGHT -> "右滑上一张"
+    AndroidKeyAction.DOUBLE_TAP_LIKE -> "双击点赞"
+    AndroidKeyAction.TAP_CENTER -> "暂停 / 播放"
+    AndroidKeyAction.TAP_POINT -> spec.paramLabel.ifBlank { "定点点击" }
+    AndroidKeyAction.HOLD_POINT -> spec.paramLabel.ifBlank { "按住指定位置" }
+    AndroidKeyAction.CURSOR_TOGGLE -> "开关虚拟鼠标"
+    AndroidKeyAction.BACK -> "返回上一页"
+    AndroidKeyAction.HOME -> "回到桌面"
+    AndroidKeyAction.RECENTS -> "切换多任务"
+    AndroidKeyAction.NOTIFICATIONS -> "下拉通知栏"
+    AndroidKeyAction.QUICK_SETTINGS -> "下拉控制中心"
+    AndroidKeyAction.SCREENSHOT -> "系统截屏"
+    AndroidKeyAction.LOCK_SCREEN -> "立即锁屏"
+    AndroidKeyAction.HUD_TOGGLE -> "按键速查图"
+    AndroidKeyAction.VOLUME_UP -> "音量 +"
+    AndroidKeyAction.VOLUME_DOWN -> "音量 −"
+    AndroidKeyAction.MUTE -> "手机静音"
+    AndroidKeyAction.PLAY_PAUSE -> "播放 / 暂停"
+    AndroidKeyAction.NEXT_TRACK -> "下一集 / 下一首"
+    AndroidKeyAction.PREVIOUS_TRACK -> "上一集 / 上一首"
+    AndroidKeyAction.LAUNCH_APP -> "打开 ${spec.paramLabel.ifBlank { "应用" }}"
+    AndroidKeyAction.OPEN_FILE -> "打开 ${spec.paramLabel.ifBlank { "文件" }}"
+    AndroidKeyAction.OPEN_URL -> "打开 ${spec.paramLabel.ifBlank { "网页" }}"
+    AndroidKeyAction.NINE_KEY_TOGGLE -> "九键拼音输入"
+    AndroidKeyAction.TYPE_TEXT -> "输入「${spec.param.take(6)}」"
+    AndroidKeyAction.VOICE_HOLD -> "按住语音输入"
+    AndroidKeyAction.MACRO -> {
+        if (spec.paramLabel.isNotBlank()) {
+            spec.paramLabel
+        } else {
+            val steps = AndroidKeyCatalog.deserializeMacroSteps(spec.param)
+            if (steps.isNotEmpty()) {
+                steps.joinToString("+") { st ->
+                    when (st.action) {
+                        AndroidKeyAction.DOUBLE_TAP_LIKE -> "点赞"
+                        AndroidKeyAction.SCROLL_DOWN -> "滑下一条"
+                        AndroidKeyAction.SCROLL_UP -> "滑上一条"
+                        else -> st.action.shortLabel
+                    }
+                }
+            } else {
+                "连续动作"
+            }
+        }
+    }
+}
+
+private fun solveVerticalCalloutTops(
+    desiredCenters: List<Float>,
+    heights: List<Float>,
+    minY: Float,
+    maxY: Float,
+    gap: Float,
+): List<Float> {
+    val n = desiredCenters.size
+    if (n == 0) return emptyList()
+
+    // Pool Adjacent Violators (PAVA): merges overlapping neighbors symmetrically around their mean desired Y
+    data class Block(
+        var startIdx: Int,
+        var endIdx: Int,
+        var totalSpan: Float, // sum of heights + internal gaps
+        var weightedOffsetSum: Float, // sum over k in block of (desiredCenter[k] - centerOffsetFromBlockTop[k])
+    ) {
+        val count: Int get() = endIdx - startIdx + 1
+        val top: Float get() = weightedOffsetSum / count.toFloat()
+    }
+
+    val blocks = ArrayDeque<Block>()
+    for (i in 0 until n) {
+        val centerOffset = heights[i] / 2f
+        var cur = Block(
+            startIdx = i,
+            endIdx = i,
+            totalSpan = heights[i],
+            weightedOffsetSum = desiredCenters[i] - centerOffset,
+        )
+        while (blocks.isNotEmpty()) {
+            val prev = blocks.last()
+            if (prev.top + prev.totalSpan + gap <= cur.top) break
+            blocks.removeLast()
+            val shiftForCur = prev.totalSpan + gap
+            // Recompute cur's offsets relative to prev's top
+            val mergedWeightedSum = prev.weightedOffsetSum + (cur.weightedOffsetSum - cur.count * shiftForCur)
+            cur = Block(
+                startIdx = prev.startIdx,
+                endIdx = cur.endIdx,
+                totalSpan = prev.totalSpan + gap + cur.totalSpan,
+                weightedOffsetSum = mergedWeightedSum,
+            )
+        }
+        blocks.addLast(cur)
+    }
+
+    val tops = FloatArray(n)
+    for (b in blocks) {
+        var cursor = b.top
+        for (i in b.startIdx..b.endIdx) {
+            tops[i] = cursor
+            cursor += heights[i] + gap
+        }
+    }
+
+    // Clamp cleanly inside [minY, maxY] while preserving non-overlap
+    if (tops[0] < minY) {
+        var cursor = minY
+        for (i in 0 until n) {
+            if (tops[i] < cursor) tops[i] = cursor
+            cursor = tops[i] + heights[i] + gap
+        }
+    }
+    if (tops[n - 1] + heights[n - 1] > maxY) {
+        var bottomLimit = maxY
+        for (i in n - 1 downTo 0) {
+            if (tops[i] + heights[i] > bottomLimit) {
+                tops[i] = bottomLimit - heights[i]
+            }
+            bottomLimit = tops[i] - gap
+        }
+    }
+    if (tops[0] < minY) {
+        val shift = minY - tops[0]
+        for (i in 0 until n) tops[i] += shift
+    }
+    return tops.toList()
+}
+
 @Composable
 private fun RemotePhotoInteractiveStage(
     modifier: Modifier,
@@ -1924,6 +2076,20 @@ private fun RemotePhotoInteractiveStage(
     onMoveBinding: (String, Float, Float) -> Unit,
     onTapBinding: (AndroidKeyBinding) -> Unit,
 ) {
+    if (!photoLearningMode) {
+        RemotePhotoLeaderCalloutStage(
+            modifier = modifier,
+            bitmap = bitmap,
+            bindings = bindings,
+            editingLayer = editingLayer,
+            triggeredKeyCode = triggeredKeyCode,
+            triggeredScanCode = triggeredScanCode,
+            triggeredTrigger = triggeredTrigger,
+            onTapBinding = onTapBinding,
+        )
+        return
+    }
+
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
     val density = LocalDensity.current
 
@@ -1963,14 +2129,12 @@ private fun RemotePhotoInteractiveStage(
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xFFE8EBF0))
                 .pointerInput(photoLearningMode, bindings, fittedW, fittedH) {
-                    if (!photoLearningMode) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val startPos = down.position
                         val w = size.width.toFloat().coerceAtLeast(1f)
                         val h = size.height.toFloat().coerceAtLeast(1f)
 
-                        // Find closest existing dot within generous touch radius
                         val hitBinding = bindings
                             .filter { it.posX != null && it.posY != null }
                             .minByOrNull { b ->
@@ -1999,7 +2163,6 @@ private fun RemotePhotoInteractiveStage(
                         }
                         down.consume()
 
-                        // Track finger continuously in fixed photo coordinates until lifted!
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -2056,71 +2219,50 @@ private fun RemotePhotoInteractiveStage(
                 val isBeingDragged = draggingBindingId == b.id
                 val renderX = if (isBeingDragged) draggingX else basePx
                 val renderY = if (isBeingDragged) draggingY else basePy
-
-                val isLit = (triggeredKeyCode != null || !triggeredTrigger.isNullOrBlank()) &&
-                    b.matchesKey(triggeredKeyCode ?: -1, triggeredScanCode ?: 0, triggeredTrigger.orEmpty())
-                val layerOv = editingLayer?.overrides?.get(b.id)
-                val effSingle = layerOv?.single ?: b.single
-                val effDouble = layerOv?.doubleTap ?: b.doubleTap
-                val effLong = layerOv?.longPress ?: b.longPress
-                val assigned = if (editingLayer != null) (layerOv != null && !layerOv.isEmpty) else b.hasAnyAction
-                val badgeText = when {
-                    effSingle.isAssigned -> effSingle.action.shortLabel.take(2)
-                    effDouble.isAssigned -> "双"
-                    effLong.isAssigned -> "长"
-                    else -> "●"
-                }
-
+                val assigned = b.hasAnyAction
                 val cxPx = (renderX * fittedW).roundToInt()
                 val cyPx = (renderY * fittedH).roundToInt()
-                val dotDp = if (isBeingDragged) 36.dp else 30.dp
+                val dotDp = if (isBeingDragged) 32.dp else 24.dp
                 val dotSizePx = with(density) { dotDp.roundToPx() }
 
                 Box(
                     modifier = Modifier
                         .offset { IntOffset(cxPx - dotSizePx / 2, cyPx - dotSizePx / 2) }
                         .size(dotDp)
-                        .shadow(if (isBeingDragged) 8.dp else 4.dp, CircleShape)
+                        .shadow(if (isBeingDragged) 8.dp else 3.dp, CircleShape)
                         .clip(CircleShape)
                         .background(
-                            when {
-                                isBeingDragged -> RhTokens.Accent.copy(alpha = 0.85f)
-                                isLit -> RhTokens.Good
-                                assigned -> RhTokens.Accent
-                                else -> Color.White.copy(alpha = 0.92f)
-                            }
+                            if (isBeingDragged) RhTokens.Accent.copy(alpha = 0.88f)
+                            else if (assigned) RhTokens.Accent
+                            else Color.White.copy(alpha = 0.94f)
                         )
                         .border(
-                            width = if (isBeingDragged) 2.5.dp else 2.dp,
-                            color = if (isBeingDragged || isLit || assigned) Color.White else RhTokens.Accent,
+                            width = 2.dp,
+                            color = if (isBeingDragged || assigned) Color.White else RhTokens.Accent,
                             shape = CircleShape,
-                        )
-                        .then(
-                            if (!photoLearningMode) Modifier.clickable { onTapBinding(b) } else Modifier
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = if (isBeingDragged) "+" else badgeText,
-                        fontSize = if (isBeingDragged) 15.sp else if (assigned) 9.sp else 8.sp,
+                        text = if (isBeingDragged) "+" else b.keyName.take(2),
+                        fontSize = if (isBeingDragged) 14.sp else 8.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isBeingDragged || assigned || isLit) Color.White else RhTokens.Accent,
+                        color = if (isBeingDragged || assigned) Color.White else RhTokens.Accent,
                         maxLines = 1,
                     )
                 }
             }
 
-            // Live precision crosshair overlay while dragging an existing dot OR sliding a new spot!
             val activeCrosshairX: Float? = when {
                 draggingBindingId != null -> draggingX
                 placingNewSpot -> placingX
-                photoLearningMode && pendingX != null -> pendingX
+                pendingX != null -> pendingX
                 else -> null
             }
             val activeCrosshairY: Float? = when {
                 draggingBindingId != null -> draggingY
                 placingNewSpot -> placingY
-                photoLearningMode && pendingY != null -> pendingY
+                pendingY != null -> pendingY
                 else -> null
             }
 
@@ -2129,7 +2271,6 @@ private fun RemotePhotoInteractiveStage(
                 val tyPx = (activeCrosshairY * fittedH).roundToInt()
                 val isActivelySliding = draggingBindingId != null || placingNewSpot
 
-                // Full-width / full-height subtle guide lines when sliding so finger never hides alignment!
                 if (isActivelySliding) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val x = activeCrosshairX * size.width
@@ -2158,6 +2299,500 @@ private fun RemotePhotoInteractiveStage(
                             drawCircle(color = Color.White, radius = 4.dp.toPx())
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Desktop-aligned Leader-Line Multi-Gesture Callout Stage:
+ * Shows the centered remote photograph with unobstructed button icons, crisp elbow leader lines,
+ * and clickable left/right callout cards displaying full plain-language Single / Double / Hold actions.
+ */
+@Composable
+private fun RemotePhotoLeaderCalloutStage(
+    modifier: Modifier,
+    bitmap: Bitmap,
+    bindings: List<AndroidKeyBinding>,
+    editingLayer: AndroidAppLayer?,
+    triggeredKeyCode: Int?,
+    triggeredScanCode: Int?,
+    triggeredTrigger: String?,
+    onTapBinding: (AndroidKeyBinding) -> Unit,
+) {
+    val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
+    val density = LocalDensity.current
+
+    val positionedBindings = remember(bindings) {
+        bindings.filter { it.posX != null && it.posY != null }
+    }
+
+    val allCards = remember(
+        positionedBindings,
+        editingLayer,
+        triggeredKeyCode,
+        triggeredScanCode,
+        triggeredTrigger,
+    ) {
+        val anyAssigned = positionedBindings.any { b ->
+            val ov = editingLayer?.overrides?.get(b.id)
+            (ov != null && !ov.isEmpty) || b.hasAnyAction
+        }
+        val compactFilter = positionedBindings.size > 15 && anyAssigned
+
+        positionedBindings.mapNotNull { b ->
+            val px = b.posX ?: return@mapNotNull null
+            val py = b.posY ?: return@mapNotNull null
+            val layerOv = editingLayer?.overrides?.get(b.id)
+            val isAppOverride = editingLayer != null && layerOv != null && !layerOv.isEmpty
+            val effSingle = layerOv?.single ?: b.single
+            val effDouble = layerOv?.doubleTap ?: b.doubleTap
+            val effLong = layerOv?.longPress ?: b.longPress
+            val isAssigned = effSingle.isAssigned || effDouble.isAssigned || effLong.isAssigned
+            if (compactFilter && !isAssigned) return@mapNotNull null
+
+            val isLit = (triggeredKeyCode != null || !triggeredTrigger.isNullOrBlank()) &&
+                b.matchesKey(triggeredKeyCode ?: -1, triggeredScanCode ?: 0, triggeredTrigger.orEmpty())
+
+            val rows = buildList {
+                if (effSingle.action == AndroidKeyAction.HOLD_POINT) {
+                    add(
+                        GestureCalloutRow(
+                            badge = if (effSingle.sendEnter) "点按" else "按住",
+                            badgeBg = Color(0xFFECFDF5),
+                            badgeFg = Color(0xFF047857),
+                            actionText = plainCalloutActionLabel(effSingle),
+                        )
+                    )
+                } else {
+                    if (effSingle.isAssigned) {
+                        add(
+                            GestureCalloutRow(
+                                badge = "单击",
+                                badgeBg = Color(0xFFEFF6FF),
+                                badgeFg = Color(0xFF1D4ED8),
+                                actionText = plainCalloutActionLabel(effSingle),
+                            )
+                        )
+                    }
+                    if (effDouble.isAssigned) {
+                        add(
+                            GestureCalloutRow(
+                                badge = "双击",
+                                badgeBg = Color(0xFFF3E8FF),
+                                badgeFg = Color(0xFF7E22CE),
+                                actionText = plainCalloutActionLabel(effDouble),
+                            )
+                        )
+                    }
+                    if (effLong.isAssigned) {
+                        add(
+                            GestureCalloutRow(
+                                badge = "长按",
+                                badgeBg = Color(0xFFFFF7ED),
+                                badgeFg = Color(0xFFC2410C),
+                                actionText = plainCalloutActionLabel(effLong),
+                            )
+                        )
+                    }
+                }
+            }
+
+            PreparedCalloutCard(
+                binding = b,
+                posX = px,
+                posY = py,
+                rows = rows,
+                isAppOverride = isAppOverride,
+                isAssigned = isAssigned,
+                isLit = isLit,
+            )
+        }
+    }
+
+    val (leftCards, rightCards) = remember(allCards) {
+        val left = mutableListOf<PreparedCalloutCard>()
+        val right = mutableListOf<PreparedCalloutCard>()
+        val center = mutableListOf<PreparedCalloutCard>()
+        allCards.forEach { c ->
+            when {
+                c.posX < 0.43f -> left.add(c)
+                c.posX > 0.57f -> right.add(c)
+                else -> center.add(c)
+            }
+        }
+        fun weightOf(list: List<PreparedCalloutCard>): Int =
+            list.sumOf { 1 + it.rows.size.coerceAtLeast(1) }
+
+        center.sortedBy { it.posY }.forEach { c ->
+            // Prefer the side without an existing button at nearly identical Y to avoid crossing buttons
+            val leftConflict = left.any { kotlin.math.abs(it.posY - c.posY) < 0.035f }
+            val rightConflict = right.any { kotlin.math.abs(it.posY - c.posY) < 0.035f }
+            when {
+                !leftConflict && rightConflict -> left.add(c)
+                leftConflict && !rightConflict -> right.add(c)
+                weightOf(left) <= weightOf(right) -> left.add(c)
+                else -> right.add(c)
+            }
+        }
+        // Sort top-to-bottom; at equal Y in the upper half (cards sit above pins), place inner pin above outer pin so up-outward rays never cross
+        val sortedLeft = left.sortedWith(
+            compareBy<PreparedCalloutCard> { (it.posY * 100f).roundToInt() }
+                .thenBy { if (it.posY < 0.35f) -it.posX else it.posX }
+        )
+        val sortedRight = right.sortedWith(
+            compareBy<PreparedCalloutCard> { (it.posY * 100f).roundToInt() }
+                .thenBy { if (it.posY < 0.35f) it.posX else -it.posX }
+        )
+        sortedLeft to sortedRight
+    }
+
+    BoxWithConstraints(modifier = modifier) {
+        val viewportW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val viewportH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+
+        val headerH = with(density) { 15.dp.toPx() }
+        val rowH = with(density) { 17.5.dp.toPx() }
+        val cardPadV = with(density) { 10.dp.toPx() }
+        val cardGap = with(density) { 6.dp.toPx() }
+        val edgeMarginY = with(density) { 4.dp.toPx() }
+
+        fun cardHeightPx(c: PreparedCalloutCard): Float =
+            cardPadV + headerH + c.rows.size.coerceAtLeast(1) * rowH
+
+        fun stackTotalPx(list: List<PreparedCalloutCard>): Float {
+            if (list.isEmpty()) return 0f
+            return list.sumOf { cardHeightPx(it).toDouble() }.toFloat() +
+                (list.size - 1) * cardGap + edgeMarginY * 2f
+        }
+
+        val neededStackH = maxOf(stackTotalPx(leftCards), stackTotalPx(rightCards))
+        val stageH = maxOf(viewportH, neededStackH)
+        val needsScroll = stageH > viewportH + 2f
+
+        val sideColW = (viewportW * 0.332f).coerceAtLeast(with(density) { 106.dp.toPx() })
+        val elbowGap = with(density) { 6.5.dp.toPx() }
+        val maxPhotoW = (viewportW - sideColW * 2f - elbowGap * 2f).coerceAtLeast(with(density) { 82.dp.toPx() })
+        val maxPhotoH = (stageH - edgeMarginY * 2f).coerceAtLeast(with(density) { 180.dp.toPx() })
+        val imgAspect = bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f)
+
+        val photoW: Float
+        val photoH: Float
+        if (maxPhotoW / maxPhotoH > imgAspect) {
+            photoH = maxPhotoH
+            photoW = photoH * imgAspect
+        } else {
+            photoW = maxPhotoW
+            photoH = photoW / imgAspect
+        }
+        val photoLeft = (viewportW - photoW) / 2f
+        val initialPhotoTop = (stageH - photoH) / 2f
+
+        val leftHeights = leftCards.map { cardHeightPx(it) }
+        val rawLeftTops = solveVerticalCalloutTops(
+            desiredCenters = leftCards.map { initialPhotoTop + it.posY.coerceIn(0.02f, 0.98f) * photoH },
+            heights = leftHeights,
+            minY = edgeMarginY,
+            maxY = stageH - edgeMarginY,
+            gap = cardGap,
+        )
+
+        val rightHeights = rightCards.map { cardHeightPx(it) }
+        val rawRightTops = solveVerticalCalloutTops(
+            desiredCenters = rightCards.map { initialPhotoTop + it.posY.coerceIn(0.02f, 0.98f) * photoH },
+            heights = rightHeights,
+            minY = edgeMarginY,
+            maxY = stageH - edgeMarginY,
+            gap = cardGap,
+        )
+
+        // Optically center the combined bounding box (photo + left/right callout stacks) in stageH
+        val groupMinY = buildList {
+            add(initialPhotoTop)
+            if (rawLeftTops.isNotEmpty()) add(rawLeftTops.first())
+            if (rawRightTops.isNotEmpty()) add(rawRightTops.first())
+        }.minOrNull() ?: initialPhotoTop
+        val groupMaxY = buildList {
+            add(initialPhotoTop + photoH)
+            if (rawLeftTops.isNotEmpty()) add(rawLeftTops.last() + leftHeights.last())
+            if (rawRightTops.isNotEmpty()) add(rawRightTops.last() + rightHeights.last())
+        }.maxOrNull() ?: (initialPhotoTop + photoH)
+        val opticalShiftY = (((stageH - (groupMaxY - groupMinY)) / 2f) - groupMinY)
+            .coerceIn(edgeMarginY - groupMinY, (stageH - edgeMarginY) - groupMaxY)
+
+        val photoTop = initialPhotoTop + opticalShiftY
+        val leftTops = rawLeftTops.map { it + opticalShiftY }
+        val rightTops = rawRightTops.map { it + opticalShiftY }
+
+        val stageWDp = with(density) { viewportW.toDp() }
+        val stageHDp = with(density) { stageH.toDp() }
+        val sideColWDp = with(density) { sideColW.toDp() }
+        val photoWDp = with(density) { photoW.toDp() }
+        val photoHDp = with(density) { photoH.toDp() }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (needsScroll) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+        ) {
+            Box(modifier = Modifier.size(width = stageWDp, height = stageHDp)) {
+                // 1. Centered Remote Photograph (unobstructed so real hardware icons remain legible)
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(photoLeft.roundToInt(), photoTop.roundToInt()) }
+                        .size(width = photoWDp, height = photoHDp)
+                        .shadow(3.dp, RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFFEEF1F5)),
+                ) {
+                    Image(
+                        bitmap = imageBitmap,
+                        contentDescription = "遥控器照片",
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                // 2. Crisp Elbow Leader Lines + Refined Pin Anchors
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val pinOuterR = 4.2.dp.toPx()
+                    val pinInnerR = 1.8.dp.toPx()
+                    val litHaloR = 9.dp.toPx()
+
+                    fun drawLeaderGroup(
+                        cards: List<PreparedCalloutCard>,
+                        tops: List<Float>,
+                        heights: List<Float>,
+                        isLeft: Boolean,
+                    ) {
+                        cards.forEachIndexed { idx, c ->
+                            val pinX = photoLeft + c.posX.coerceIn(0.02f, 0.98f) * photoW
+                            val pinY = photoTop + c.posY.coerceIn(0.02f, 0.98f) * photoH
+                            val cardMidY = tops[idx] + heights[idx] / 2f
+                            val attachX = if (isLeft) sideColW else (viewportW - sideColW)
+                            val elbowX = if (isLeft) {
+                                minOf(photoLeft - 3.dp.toPx(), (attachX + pinX) * 0.5f)
+                            } else {
+                                maxOf(photoLeft + photoW + 3.dp.toPx(), (attachX + pinX) * 0.5f)
+                            }
+
+                            val inLayerMode = editingLayer != null
+                            val lineColor = when {
+                                c.isLit -> RhTokens.Good
+                                c.isAppOverride -> RhTokens.Accent
+                                inLayerMode -> Color(0xFF94A3B8).copy(alpha = 0.45f)
+                                c.isAssigned -> RhTokens.Accent.copy(alpha = 0.55f)
+                                else -> Color(0xFF94A3B8).copy(alpha = 0.40f)
+                            }
+                            val strokeW = when {
+                                c.isLit -> 2.2.dp.toPx()
+                                c.isAppOverride -> 1.7.dp.toPx()
+                                else -> 1.2.dp.toPx()
+                            }
+
+                            val path = Path().apply {
+                                moveTo(pinX, pinY)
+                                lineTo(elbowX, cardMidY)
+                                lineTo(attachX, cardMidY)
+                            }
+                            drawPath(
+                                path = path,
+                                color = lineColor,
+                                style = Stroke(
+                                    width = strokeW,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round,
+                                ),
+                            )
+
+                            if (c.isLit) {
+                                drawCircle(
+                                    color = RhTokens.Good.copy(alpha = 0.26f),
+                                    radius = litHaloR,
+                                    center = Offset(pinX, pinY),
+                                )
+                            }
+                            val dotColor = when {
+                                c.isLit -> RhTokens.Good
+                                c.isAppOverride -> RhTokens.Accent
+                                inLayerMode -> Color(0xFF64748B)
+                                c.isAssigned -> RhTokens.Accent
+                                else -> Color(0xFF94A3B8)
+                            }
+                            drawCircle(color = Color.White, radius = pinOuterR + 1.1.dp.toPx(), center = Offset(pinX, pinY))
+                            drawCircle(color = dotColor, radius = pinOuterR, center = Offset(pinX, pinY))
+                            drawCircle(color = Color.White, radius = pinInnerR, center = Offset(pinX, pinY))
+                        }
+                    }
+
+                    drawLeaderGroup(leftCards, leftTops, leftHeights, isLeft = true)
+                    drawLeaderGroup(rightCards, rightTops, rightHeights, isLeft = false)
+                }
+
+                // Subtle touch hit targets on the photo pins as well
+                positionedBindings.forEach { b ->
+                    val px = b.posX ?: return@forEach
+                    val py = b.posY ?: return@forEach
+                    val hitPx = with(density) { 26.dp.roundToPx() }
+                    val cx = (photoLeft + px * photoW).roundToInt()
+                    val cy = (photoTop + py * photoH).roundToInt()
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset(cx - hitPx / 2, cy - hitPx / 2) }
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable { onTapBinding(b) },
+                    )
+                }
+
+                // 3. Left & Right Multi-Gesture Callout Cards
+                @Composable
+                fun RenderCalloutCard(
+                    card: PreparedCalloutCard,
+                    leftPx: Int,
+                    topPx: Int,
+                    heightPx: Float,
+                ) {
+                    val inLayerMode = editingLayer != null
+                    val cardHeightDp = with(density) { heightPx.toDp() }
+                    val bgColor = when {
+                        card.isLit -> RhTokens.GoodSoft
+                        card.isAppOverride -> Color(0xFFF0F7FF)
+                        inLayerMode -> Color.White.copy(alpha = 0.78f)
+                        else -> Color.White
+                    }
+                    val borderColor = when {
+                        card.isLit -> RhTokens.Good
+                        card.isAppOverride -> RhTokens.Accent
+                        inLayerMode -> RhTokens.Divider.copy(alpha = 0.75f)
+                        card.isAssigned -> Color(0xFFD6E4F5)
+                        else -> RhTokens.Divider
+                    }
+                    val borderWidth = if (card.isLit || card.isAppOverride) 1.4.dp else 0.9.dp
+
+                    Surface(
+                        modifier = Modifier
+                            .offset { IntOffset(leftPx, topPx) }
+                            .size(width = sideColWDp, height = cardHeightDp)
+                            .clickable { onTapBinding(card.binding) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = bgColor,
+                        border = BorderStroke(borderWidth, borderColor),
+                        shadowElevation = if (inLayerMode && !card.isAppOverride) 0.dp else 1.5.dp,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = card.binding.keyName,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = when {
+                                        card.isLit -> RhTokens.Good
+                                        card.isAppOverride -> RhTokens.Accent
+                                        else -> RhTokens.InkSecondary
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (card.isAppOverride) {
+                                    Text(
+                                        text = "专属",
+                                        fontSize = 8.5.sp,
+                                        lineHeight = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = RhTokens.Accent,
+                                    )
+                                }
+                            }
+
+                            if (card.rows.isEmpty()) {
+                                Text(
+                                    text = "未设动作 · 点此设置",
+                                    fontSize = 10.sp,
+                                    lineHeight = 13.sp,
+                                    color = RhTokens.InkSecondary.copy(alpha = 0.7f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            } else {
+                                card.rows.forEach { row ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(
+                                                    if (inLayerMode && !card.isAppOverride)
+                                                        RhTokens.SubtleFill
+                                                    else row.badgeBg
+                                                )
+                                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = row.badge,
+                                                fontSize = 8.5.sp,
+                                                lineHeight = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (inLayerMode && !card.isAppOverride)
+                                                    RhTokens.InkSecondary
+                                                else row.badgeFg,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        Text(
+                                            text = row.actionText,
+                                            fontSize = 10.5.sp,
+                                            lineHeight = 13.sp,
+                                            fontWeight = if (inLayerMode && !card.isAppOverride)
+                                                FontWeight.Medium
+                                            else FontWeight.SemiBold,
+                                            color = if (inLayerMode && !card.isAppOverride)
+                                                RhTokens.InkSecondary
+                                            else RhTokens.InkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                leftCards.forEachIndexed { idx, card ->
+                    RenderCalloutCard(
+                        card = card,
+                        leftPx = 0,
+                        topPx = leftTops[idx].roundToInt(),
+                        heightPx = leftHeights[idx],
+                    )
+                }
+
+                val rightColLeftPx = (viewportW - sideColW).roundToInt()
+                rightCards.forEachIndexed { idx, card ->
+                    RenderCalloutCard(
+                        card = card,
+                        leftPx = rightColLeftPx,
+                        topPx = rightTops[idx].roundToInt(),
+                        heightPx = rightHeights[idx],
+                    )
                 }
             }
         }

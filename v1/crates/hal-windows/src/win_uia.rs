@@ -125,6 +125,121 @@ pub fn uia_display_label(full_label: &str, fallback: &str) -> String {
     }
 }
 
+/// Match a live foreground/window `exe:<name>.exe` against a user-configured target `wanted`,
+/// supporting Electron launcher/app process pairs (`exe:workbuddy.exe` <-> `exe:workbuddy-app.exe`)
+/// and `wechat.exe` <-> `weixin.exe`.
+pub fn exe_target_matches(live_app: &str, wanted: &str) -> bool {
+    let w = wanted.trim();
+    if w.is_empty() {
+        return true;
+    }
+    let l = live_app.trim();
+    if l.is_empty() {
+        return true;
+    }
+    remotehub_runtime::engine::exe_app_id_alias_matches(l, w)
+}
+
+/// Validate that `live_app` matches optional `target_app` (including Electron `-app.exe` aliases)
+/// and return the canonical application ID to store on [`PickedUiElement`].
+pub fn resolve_picked_app_id(live_app: &str, target_app: Option<&str>) -> Option<String> {
+    if let Some(wanted) = target_app.map(str::trim).filter(|s| !s.is_empty()) {
+        if !exe_target_matches(live_app, wanted) {
+            return None;
+        }
+        return Some(wanted.to_string());
+    }
+    Some(live_app.to_string())
+}
+
+#[derive(Debug, Clone)]
+pub struct HoveredEditCandidate {
+    pub rect: Option<[f64; 4]>,
+    pub is_password: bool,
+    pub is_usable: bool,
+}
+
+fn point_in_padded_rect(pt: (f64, f64), r: [f64; 4], pad: f64) -> bool {
+    let [x, y, w, h] = r;
+    w > 0.0
+        && h > 0.0
+        && pt.0 >= x - pad
+        && pt.0 <= x + w + pad
+        && pt.1 >= y - pad
+        && pt.1 <= y + h + pad
+}
+
+/// Fallback selector unifying hover `probe_composer` with window `edit_fields` scan:
+/// when `ElementFromPoint` lands on an Electron/Chromium placeholder overlay or outer composer
+/// wrapper `<div>` rather than an ancestor of `AXTextField`, selects the hovered editable field
+/// by bounding box or compact enclosing composer container (`<= 280px` tall).
+pub fn select_hovered_edit_candidate(
+    pt: (f64, f64),
+    ancestor_rects: &[[f64; 4]],
+    candidates: &[HoveredEditCandidate],
+) -> Result<Option<usize>, &'static str> {
+    for c in candidates {
+        if c.is_password {
+            if let Some(r) = c.rect {
+                if point_in_padded_rect(pt, r, 6.0) {
+                    return Err("出于安全保护，不支持学习密码输入框");
+                }
+            }
+        }
+    }
+
+    // 1. Exact bounding-box hit, then 12px padded hit (smallest area wins for nested boxes)
+    for pad in [0.0, 12.0] {
+        let best = candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.is_usable && c.rect.is_some_and(|r| point_in_padded_rect(pt, r, pad)))
+            .min_by(|(_, a), (_, b)| {
+                let ra = a.rect.unwrap();
+                let rb = b.rect.unwrap();
+                (ra[2] * ra[3]).total_cmp(&(rb[2] * rb[3]))
+            })
+            .map(|(idx, _)| idx);
+        if best.is_some() {
+            return Ok(best);
+        }
+    }
+
+    // 2. Compact hovered composer wrapper (e.g. an 80-240px tall Electron chat input container div
+    //    whose inner <textarea>/AXTextField is a 24px-tall child at the top of the box)
+    for &anc in ancestor_rects {
+        let [_, _, aw, ah] = anc;
+        if aw < 60.0 || ah <= 0.0 || ah > 280.0 || !point_in_padded_rect(pt, anc, 4.0) {
+            continue;
+        }
+        let has_pw = candidates.iter().any(|c| {
+            c.is_password
+                && c.rect.is_some_and(|r| {
+                    point_in_padded_rect((r[0] + r[2] * 0.5, r[1] + r[3] * 0.5), anc, 4.0)
+                })
+        });
+        if has_pw && ah <= 140.0 {
+            return Err("出于安全保护，不支持学习密码输入框");
+        }
+        let enclosed: Vec<usize> = candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                c.is_usable
+                    && c.rect.is_some_and(|r| {
+                        point_in_padded_rect((r[0] + r[2] * 0.5, r[1] + r[3] * 0.5), anc, 4.0)
+                    })
+            })
+            .map(|(idx, _)| idx)
+            .collect();
+        if enclosed.len() == 1 {
+            return Ok(Some(enclosed[0]));
+        }
+    }
+
+    Ok(None)
+}
+
 pub fn win_focus_chat_input() -> Result<bool, String> {
     #[cfg(target_os = "windows")]
     {
@@ -446,7 +561,7 @@ pub(crate) mod native {
             }
             return true;
         }
-        if ctrl_type == 50030 || ctrl_type == 50026 {
+        if matches!(ctrl_type, 50030 | 50026 | 50025 | 50033 | 50003) {
             if el_class(el) == "TermControl" {
                 return true;
             }
@@ -721,24 +836,37 @@ pub(crate) mod native {
             let fg = unsafe { GetForegroundWindow() };
             return (!fg.is_null()).then_some(fg);
         }
-        let mut found: (String, HWND) = (wanted, ptr::null_mut());
+        // Pass (wanted, exact_hwnd, alias_hwnd) so exact process name still takes priority
+        let mut found: (String, HWND, HWND) = (wanted, ptr::null_mut(), ptr::null_mut());
         unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
             if unsafe { IsWindowVisible(hwnd) } == 0 {
                 return 1;
             }
             let mut pid = 0u32;
             unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
-            let state = unsafe { &mut *(lparam as *mut (String, HWND)) };
-            if pid > 0 && exe_id_for_pid(pid).eq_ignore_ascii_case(&state.0) {
-                state.1 = hwnd;
-                return 0;
+            let state = unsafe { &mut *(lparam as *mut (String, HWND, HWND)) };
+            if pid > 0 {
+                let cur = exe_id_for_pid(pid);
+                if cur.eq_ignore_ascii_case(&state.0) {
+                    state.1 = hwnd;
+                    return 0;
+                }
+                if state.2.is_null() && exe_target_matches(&cur, &state.0) {
+                    state.2 = hwnd;
+                }
             }
             1
         }
         unsafe {
             let _ = EnumWindows(Some(cb), (&mut found as *mut _) as LPARAM);
         }
-        (!found.1.is_null()).then_some(found.1)
+        if !found.1.is_null() {
+            Some(found.1)
+        } else if !found.2.is_null() {
+            Some(found.2)
+        } else {
+            None
+        }
     }
 
     fn collect_win32_menus(
@@ -923,60 +1051,94 @@ pub(crate) mod native {
             return Err("无法读取当前鼠标坐标".to_string());
         }
         let client = UiaClient::create()?;
-        let Some(hit) = client.element_from_point(pt) else {
+        let Some(first_hit) = client.element_from_point(pt) else {
             return Ok(None);
         };
         let self_pid = std::process::id();
-        let mut cur = Some(hit);
-        let mut chosen: Option<(IUIAutomationElement, &'static str)> = None;
-        for _ in 0..12 {
-            let Some(node) = cur else { break };
-            if el_is_password(&node) {
-                return Err("出于安全保护，不支持拾取密码输入框".to_string());
-            }
-            let ct = el_ctrl_type(&node);
-            let role = uia_control_type_to_role(ct);
-            let matched = match op {
-                UiElementOp::Focus => {
-                    el_is_editable(&node, ct)
-                        || matches!(role, "AXTextArea" | "AXTextField" | "AXComboBox" | "AXList")
+        let first_pid = el_pid(&first_hit);
+        if first_pid == self_pid {
+            return Ok(None);
+        }
+        let first_live_app = exe_id_for_pid(first_pid);
+        if resolve_picked_app_id(&first_live_app, target_app).is_none() {
+            return Ok(None);
+        }
+
+        let walk_match = |start: IUIAutomationElement| -> Result<(Option<(IUIAutomationElement, &'static str)>, Option<HWND>), String> {
+            let mut cur = Some(start);
+            let mut found = None;
+            let mut win_hwnd = None;
+            for depth in 0..20 {
+                let Some(node) = cur else { break };
+                if depth < 12 && el_is_password(&node) {
+                    return Err("出于安全保护，不支持拾取密码输入框".to_string());
                 }
-                UiElementOp::Press => {
-                    matches!(
-                        role,
-                        "AXButton"
-                            | "AXCheckBox"
-                            | "AXRadioButton"
-                            | "AXPopUpButton"
-                            | "AXTab"
-                            | "AXMenuButton"
-                            | "AXMenuItem"
-                    ) || unsafe {
-                        node.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+                let ct = el_ctrl_type(&node);
+                if depth < 12 && found.is_none() {
+                    let role = uia_control_type_to_role(ct);
+                    let matched = match op {
+                        UiElementOp::Focus => {
+                            el_is_editable(&node, ct)
+                                || matches!(role, "AXTextArea" | "AXTextField" | "AXComboBox" | "AXList")
+                        }
+                        UiElementOp::Press => {
+                            matches!(
+                                role,
+                                "AXButton"
+                                    | "AXCheckBox"
+                                    | "AXRadioButton"
+                                    | "AXPopUpButton"
+                                    | "AXTab"
+                                    | "AXMenuButton"
+                                    | "AXMenuItem"
+                            ) || unsafe {
+                                node.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+                            }
+                            .is_ok()
+                                || unsafe {
+                                    node.GetCurrentPatternAs::<IUIAutomationTogglePattern>(
+                                        UIA_TogglePatternId,
+                                    )
+                                }
+                                .is_ok()
+                                || unsafe {
+                                    node.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
+                                        UIA_SelectionItemPatternId,
+                                    )
+                                }
+                                .is_ok()
+                        }
+                    };
+                    if matched {
+                        found = Some((node.clone(), role));
+                        break;
                     }
-                    .is_ok()
-                        || unsafe {
-                            node.GetCurrentPatternAs::<IUIAutomationTogglePattern>(
-                                UIA_TogglePatternId,
-                            )
-                        }
-                        .is_ok()
-                        || unsafe {
-                            node.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
-                                UIA_SelectionItemPatternId,
-                            )
-                        }
-                        .is_ok()
                 }
-            };
-            if matched {
-                chosen = Some((node, role));
-                break;
+                let h = unsafe { node.CurrentNativeWindowHandle() }
+                    .ok()
+                    .map(|w| w.0 as HWND)
+                    .filter(|p| !p.is_null());
+                if h.is_some() {
+                    win_hwnd = h;
+                }
+                if ct == 50032 {
+                    break;
+                }
+                cur = client.parent(&node);
             }
-            if ct == 50032 {
-                break;
+            Ok((found, win_hwnd))
+        };
+
+        let (mut chosen, win_hwnd) = walk_match(first_hit)?;
+        if chosen.is_none() {
+            if let Some(hwnd) = win_hwnd.or_else(|| hwnd_for_exe_id(&first_live_app)) {
+                wake_chromium_uia(hwnd);
+                if let Some(rehit) = client.element_from_point(pt) {
+                    if el_pid(&rehit) == first_pid {
+                        chosen = walk_match(rehit)?.0;
+                    }
+                }
             }
-            cur = client.parent(&node);
         }
         let Some((el, role)) = chosen else {
             return Ok(None);
@@ -985,15 +1147,13 @@ pub(crate) mod native {
         if pid == self_pid {
             return Ok(None);
         }
-        let app = exe_id_for_pid(pid);
-        if let Some(wanted) = target_app.map(str::trim).filter(|s| !s.is_empty()) {
-            if !app.is_empty() && !app.eq_ignore_ascii_case(wanted) {
-                return Ok(None);
-            }
-        }
-        let app_name = app
+        let live_app = exe_id_for_pid(pid);
+        let Some(app) = resolve_picked_app_id(&live_app, target_app) else {
+            return Ok(None);
+        };
+        let app_name = live_app
             .strip_prefix("exe:")
-            .unwrap_or(&app)
+            .unwrap_or(&live_app)
             .trim_end_matches(".exe")
             .to_string();
         let full_label = el_canonical_label(&el);
@@ -1260,7 +1420,7 @@ pub(crate) mod native {
             let mut pid = 0u32;
             unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
             let cur_app = exe_id_for_pid(pid);
-            if !cur_app.eq_ignore_ascii_case(application.trim()) {
+            if !exe_target_matches(&cur_app, application.trim()) {
                 return Err("请先切回目标应用窗口后再触发该控件动作".to_string());
             }
         }
@@ -1339,7 +1499,7 @@ pub(crate) mod native {
             let mut pid = 0u32;
             unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
             let cur_app = exe_id_for_pid(pid);
-            if !cur_app.eq_ignore_ascii_case(application.trim()) {
+            if !exe_target_matches(&cur_app, application.trim()) {
                 return Err("请先切回目标应用窗口后再调用菜单命令".to_string());
             }
         }
@@ -1624,7 +1784,7 @@ pub(crate) mod native {
             }
 
             fn window_hwnd(&self, app: &str) -> Option<HWND> {
-                foreground().filter(|(_, a)| a.eq_ignore_ascii_case(app)).map(|(h, _)| h)
+                foreground().filter(|(_, a)| exe_target_matches(a, app)).map(|(h, _)| h)
             }
 
             fn scan_edit_fields(&mut self, window: &UiaEl) -> Vec<IUIAutomationElement> {
@@ -1681,7 +1841,7 @@ pub(crate) mod native {
 
             fn focused(&mut self, app: &str) -> Option<UiaEl> {
                 let el = self.client.focused_element()?;
-                exe_id_for_pid(el_pid(&el)).eq_ignore_ascii_case(app).then(|| wrap(el))
+                exe_target_matches(&exe_id_for_pid(el_pid(&el)), app).then(|| wrap(el))
             }
 
             fn role(&mut self, el: &UiaEl) -> Option<String> {
@@ -1819,12 +1979,8 @@ pub(crate) mod native {
             if pid == std::process::id() {
                 return None;
             }
-            let app = exe_id_for_pid(pid);
-            if let Some(wanted) = target_app.map(str::trim).filter(|s| !s.is_empty()) {
-                if !app.is_empty() && !app.eq_ignore_ascii_case(wanted) {
-                    return None;
-                }
-            }
+            let live_app = exe_id_for_pid(pid);
+            let app = resolve_picked_app_id(&live_app, target_app)?;
             let app_name = app.strip_prefix("exe:").unwrap_or(&app).trim_end_matches(".exe").to_string();
             Some(PickedUiElement {
                 application: app,
@@ -1832,36 +1988,143 @@ pub(crate) mod native {
             })
         }
 
-        fn hit_under_cursor(client: &UiaClient) -> Result<Option<IUIAutomationElement>, String> {
+        fn cursor_point_and_hit(client: &UiaClient) -> Result<(POINT, Option<IUIAutomationElement>), String> {
             let mut pt = POINT { x: 0, y: 0 };
             if unsafe { GetCursorPos(&mut pt) } == 0 {
                 return Err("无法读取当前鼠标坐标".to_string());
             }
-            Ok(client.element_from_point(pt))
+            Ok((pt, client.element_from_point(pt)))
         }
 
-        /// 「学习输入框」 hover probe: the edit field under the pointer, saved by structure.
-        pub(crate) fn probe_composer(target_app: Option<&str>) -> Result<Option<PickedUiElement>, String> {
-            let _com = ComScope::enter();
-            let client = UiaClient::create()?;
-            let mut cur = hit_under_cursor(&client)?;
-            for _ in 0..16 {
+        fn hit_under_cursor(client: &UiaClient) -> Result<Option<IUIAutomationElement>, String> {
+            Ok(cursor_point_and_hit(client)?.1)
+        }
+
+        fn walk_composer_ancestors(
+            client: &UiaClient,
+            start: IUIAutomationElement,
+        ) -> Result<(Option<IUIAutomationElement>, Option<IUIAutomationElement>, Vec<[f64; 4]>), String> {
+            let mut cur = Some(start);
+            let mut window_el = None;
+            let mut ancestor_rects = Vec::new();
+            for depth in 0..24 {
                 let Some(node) = cur else { break };
-                if el_is_password(&node) {
+                if depth < 16 && el_is_password(&node) {
                     return Err("出于安全保护，不支持学习密码输入框".to_string());
                 }
                 let ct = el_ctrl_type(&node);
-                if el_is_editable(&node, ct) && el_is_focusable(&node) {
-                    let role = engine_role(&node);
-                    let sig = composer_structure(&client, &node);
-                    return Ok(picked(&node, &role, "聊天输入框", sig, target_app));
+                if let Some(r) = rect(&node) {
+                    ancestor_rects.push(r);
                 }
-                if ct == 50032 {
-                    break;
+                if depth < 16 && el_is_editable(&node, ct) && el_is_focusable(&node) {
+                    return Ok((Some(node), window_el, ancestor_rects));
+                }
+                let has_hwnd = unsafe { node.CurrentNativeWindowHandle() }
+                    .map(|h| !h.0.is_null())
+                    .unwrap_or(false);
+                if ct == 50032 || has_hwnd {
+                    window_el = Some(node.clone());
+                    if ct == 50032 {
+                        break;
+                    }
                 }
                 cur = client.parent(&node);
             }
-            Ok(None)
+            Ok((None, window_el, ancestor_rects))
+        }
+
+        /// 「学习输入框」 hover probe: the edit field under the pointer, saved by structure.
+        /// Supports Electron launcher/app process aliases, wakes lazy Chromium UIA trees on hover,
+        /// and falls back to `edit_fields` geometry matching when `ElementFromPoint` lands on an
+        /// Electron placeholder overlay or outer composer container `<div>`.
+        pub(crate) fn probe_composer(target_app: Option<&str>) -> Result<Option<PickedUiElement>, String> {
+            let _com = ComScope::enter();
+            let client = UiaClient::create()?;
+            let (pt, Some(hit)) = cursor_point_and_hit(&client)? else {
+                return Ok(None);
+            };
+            let pid = el_pid(&hit);
+            if pid == std::process::id() {
+                return Ok(None);
+            }
+            let live_app = exe_id_for_pid(pid);
+            if resolve_picked_app_id(&live_app, target_app).is_none() {
+                return Ok(None);
+            }
+
+            let (direct, mut window_el, mut ancestor_rects) = walk_composer_ancestors(&client, hit)?;
+            if let Some(node) = direct {
+                let role = engine_role(&node);
+                let sig = composer_structure(&client, &node);
+                return Ok(picked(&node, &role, "聊天输入框", sig, target_app));
+            }
+
+            // Wake lazy Chromium / Electron UIA accessibility tree for the hovered window even when
+            // 10RemoteHub itself is still the foreground window, then re-probe and unify with scan!
+            let target_hwnd = window_el
+                .as_ref()
+                .and_then(|w| unsafe { w.CurrentNativeWindowHandle() }.ok().map(|h| h.0 as HWND))
+                .filter(|h| !h.is_null())
+                .or_else(|| hwnd_for_exe_id(&live_app));
+            if let Some(hwnd) = target_hwnd {
+                wake_chromium_uia(hwnd);
+                if window_el.is_none() {
+                    window_el = client.element_from_hwnd(hwnd);
+                }
+                if let Some(rehit) = client.element_from_point(pt) {
+                    if el_pid(&rehit) == pid {
+                        let (redirect, rewin, reanc) = walk_composer_ancestors(&client, rehit)?;
+                        if let Some(node) = redirect {
+                            let role = engine_role(&node);
+                            let sig = composer_structure(&client, &node);
+                            return Ok(picked(&node, &role, "聊天输入框", sig, target_app));
+                        }
+                        if rewin.is_some() {
+                            window_el = rewin;
+                        }
+                        if !reanc.is_empty() {
+                            ancestor_rects = reanc;
+                        }
+                    }
+                }
+            }
+
+            let Some(win) = window_el else {
+                return Ok(None);
+            };
+            let fields = edit_fields(&client, &win);
+            if fields.is_empty() {
+                return Ok(None);
+            }
+            let candidates: Vec<HoveredEditCandidate> = fields
+                .iter()
+                .map(|f| {
+                    let pw = el_is_password(f);
+                    let usable = !pw
+                        && el_is_editable(f, el_ctrl_type(f))
+                        && el_is_enabled(f)
+                        && el_is_focusable(f)
+                        && shown(f);
+                    HoveredEditCandidate {
+                        rect: rect(f),
+                        is_password: pw,
+                        is_usable: usable,
+                    }
+                })
+                .collect();
+            let chosen_idx = select_hovered_edit_candidate(
+                (f64::from(pt.x), f64::from(pt.y)),
+                &ancestor_rects,
+                &candidates,
+            )
+            .map_err(|e| e.to_string())?;
+            let Some(idx) = chosen_idx else {
+                return Ok(None);
+            };
+            let node = &fields[idx];
+            let role = engine_role(node);
+            let sig = composer_structure(&client, node);
+            Ok(picked(node, &role, "聊天输入框", sig, target_app))
         }
 
         fn vertically_scrollable(el: &IUIAutomationElement) -> Option<IUIAutomationScrollPattern> {
@@ -2030,5 +2293,95 @@ pub(crate) mod native {
                 format!("scroll app={app} method=page_key reason=post_failed learned_missing={learned_gone}")
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod uia_hover_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_picked_app_id_supports_electron_launcher_app_pairs() {
+        // Issue #19: whitelist configured with `exe:workbuddy.exe` while hovered window runs as `WorkBuddy-app.exe`
+        assert_eq!(
+            resolve_picked_app_id("exe:workbuddy-app.exe", Some("exe:workbuddy.exe")),
+            Some("exe:workbuddy.exe".to_string())
+        );
+        assert_eq!(
+            resolve_picked_app_id("exe:workbuddy.exe", Some("exe:workbuddy-app.exe")),
+            Some("exe:workbuddy-app.exe".to_string())
+        );
+        assert_eq!(
+            resolve_picked_app_id("exe:weixin.exe", Some("exe:wechat.exe")),
+            Some("exe:wechat.exe".to_string())
+        );
+        // Unrelated apps and generic stems must still be rejected
+        assert_eq!(
+            resolve_picked_app_id("exe:notepad.exe", Some("exe:workbuddy.exe")),
+            None
+        );
+        assert_eq!(
+            resolve_picked_app_id("exe:app-app.exe", Some("exe:app.exe")),
+            None
+        );
+        // Untargeted probe preserves the live exe id
+        assert_eq!(
+            resolve_picked_app_id("exe:workbuddy-app.exe", None),
+            Some("exe:workbuddy-app.exe".to_string())
+        );
+    }
+
+    #[test]
+    fn select_hovered_edit_candidate_matches_direct_and_electron_composer_wrapper() {
+        // Electron chat composer: outer wrapper div is [100, 600, 500, 110], inner <textarea> is [116, 612, 460, 24]
+        let candidates = vec![
+            // Top search bar
+            HoveredEditCandidate {
+                rect: Some([100.0, 40.0, 300.0, 28.0]),
+                is_password: false,
+                is_usable: true,
+            },
+            // Bottom chat composer AXTextField
+            HoveredEditCandidate {
+                rect: Some([116.0, 612.0, 460.0, 24.0]),
+                is_password: false,
+                is_usable: true,
+            },
+        ];
+
+        // 1. Direct hover over placeholder overlay inside AXTextField rect
+        assert_eq!(
+            select_hovered_edit_candidate((250.0, 622.0), &[], &candidates),
+            Ok(Some(1))
+        );
+
+        // 2. Hover 55px below the 1-line <textarea>, still inside the 110px-tall composer container div
+        let ancestors = vec![
+            [100.0, 600.0, 500.0, 110.0], // hovered composer wrapper Group/Pane
+            [0.0, 0.0, 1200.0, 800.0],    // full window (too tall > 280px, ignored)
+        ];
+        assert_eq!(
+            select_hovered_edit_candidate((250.0, 685.0), &ancestors, &candidates),
+            Ok(Some(1))
+        );
+
+        // 3. Hover over message history area outside any input or compact composer wrapper -> None
+        let history_ancestors = vec![[100.0, 100.0, 500.0, 480.0], [0.0, 0.0, 1200.0, 800.0]];
+        assert_eq!(
+            select_hovered_edit_candidate((250.0, 320.0), &history_ancestors, &candidates),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn select_hovered_edit_candidate_blocks_password_fields() {
+        let candidates = vec![HoveredEditCandidate {
+            rect: Some([200.0, 300.0, 240.0, 32.0]),
+            is_password: true,
+            is_usable: false,
+        }];
+        assert!(select_hovered_edit_candidate((260.0, 316.0), &[], &candidates).is_err());
+        let wrapper = vec![[190.0, 290.0, 260.0, 64.0]];
+        assert!(select_hovered_edit_candidate((260.0, 345.0), &wrapper, &candidates).is_err());
     }
 }
