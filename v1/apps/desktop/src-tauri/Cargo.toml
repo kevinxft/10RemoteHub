@@ -2,7 +2,7 @@
 
 [package]
 name = "remotehub-desktop"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
@@ -27,6 +27,7 @@ remotehub-core = { path = "../../../crates/core" }
 remotehub-runtime = { path = "../../../crates/runtime" }
 remotehub-ble-hci-direct = { path = "../../../crates/ble-hci-direct" }
 remotehub-phone-remote = { path = "../../../crates/phone-remote" }
+log = { version = "0.4", features = ["std"] }
 tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

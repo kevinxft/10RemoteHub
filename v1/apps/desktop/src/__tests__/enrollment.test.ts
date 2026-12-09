@@ -103,7 +103,7 @@ describe("access verdicts and boundaries", () => {
 
   it("builds an AI request with boundary facts but no serials", () => {
     const text = aiRequest({
-      version: "1.0.0-rc.1",
+      version: "1.0.0-rc.2",
       step: "no_signal",
       kase: "vendor_page",
       kind: "receiver",

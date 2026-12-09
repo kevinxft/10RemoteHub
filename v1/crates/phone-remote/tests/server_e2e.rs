@@ -457,6 +457,20 @@ fn regenerating_token_disconnects_paired_phones() {
 }
 
 #[test]
+fn kicked_phone_input_is_ignored_while_connection_drains() {
+    let (server, p, port) = start();
+    let mut c = Client::pair(port);
+    server.regenerate_token();
+    // 服务端只关了发送方向，手机这边仍能写；写进来的指令必须一条都不执行。
+    c.send(json!({ "v": 2, "type": "mouse_move", "data": { "dx": 5, "dy": 5 } }));
+    c.send(json!({ "v": 2, "type": "shortcut", "data": { "keys": ["cmd", "q"] } }));
+    std::thread::sleep(Duration::from_millis(600));
+    let calls = p.calls.lock().unwrap().clone();
+    assert!(calls.is_empty(), "被踢后的指令不应执行: {calls:?}");
+    assert!(c.closed());
+}
+
+#[test]
 fn rejects_fifth_connection() {
     let (_server, _p, port) = start();
     let _keep: Vec<Client> = (0..4).map(|_| Client::pair(port)).collect();

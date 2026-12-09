@@ -52,4 +52,14 @@ class AppUpdaterTest {
         assertFalse(AppUpdater.verifySignature("tampered".toByteArray(), sig, key))
         assertFalse(AppUpdater.verifySignature(data, sig, other.public))
     }
+
+    @Test
+    fun githubDownloadsFallBackToMirrorsInOrder() {
+        val u = "https://github.com/yizhixiaoheigou/10RemoteHub/releases/download/v1.0.0-rc.1/SHA256SUMS.txt"
+        val sources = AppUpdater.downloadSources(u)
+        assertEquals(u, sources.first())
+        assertEquals(AppUpdater.DOWNLOAD_MIRRORS.map { it + u }, sources.drop(1))
+        assertEquals(listOf("http://127.0.0.1:8799/x.apk"), AppUpdater.downloadSources("http://127.0.0.1:8799/x.apk"))
+    }
 }
+

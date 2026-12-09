@@ -62,6 +62,47 @@ pub fn build_overview(rt: &LiveRuntime) -> PhoneRemoteOverview {
     }
 }
 
+/// 把扫码遥控（`remotehub_phone_remote`）的 `log::` 记录写进 `logs/phone-remote.log`，
+/// 和 `voice.log` 一样到 512 KB 轮换成 `.log.1`。只收这个模块的记录，其余 `log::` 输出不落盘。
+struct PhoneRemoteLogger {
+    path: std::path::PathBuf,
+    lock: Mutex<()>,
+}
+
+impl log::Log for PhoneRemoteLogger {
+    fn enabled(&self, meta: &log::Metadata) -> bool {
+        meta.target().starts_with("remotehub_phone_remote") && meta.level() <= log::Level::Info
+    }
+
+    fn log(&self, record: &log::Record) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        let _guard = self.lock.lock();
+        if std::fs::metadata(&self.path).is_ok_and(|m| m.len() >= 512 * 1024) {
+            let _ = std::fs::rename(&self.path, self.path.with_extension("log.1"));
+        }
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.path) {
+            use std::io::Write;
+            let _ = writeln!(f, "{ts:.3} {} {}", record.level(), record.args());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+pub fn install_phone_remote_log(logs_dir: &Path) {
+    let _ = std::fs::create_dir_all(logs_dir);
+    let logger = PhoneRemoteLogger { path: logs_dir.join("phone-remote.log"), lock: Mutex::new(()) };
+    if log::set_boxed_logger(Box::new(logger)).is_ok() {
+        log::set_max_level(log::LevelFilter::Info);
+    }
+}
+
 pub fn bind_phone_events(app: &AppHandle, server: &Arc<Server>) {
     let handle = app.clone();
     server.set_event_callback(Arc::new(move |_ev| {

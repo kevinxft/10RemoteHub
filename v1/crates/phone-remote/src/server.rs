@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io;
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
@@ -32,6 +32,8 @@ pub const WORKER_QUEUE_CAPACITY: usize = 512;
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_TEXT_BYTES: usize = 32 * 1024;
 const READ_POLL: Duration = Duration::from_millis(250);
+/// 被踢后最多再等手机关闭这么久（期间只读空、不执行指令）。
+const KICK_DRAIN: Duration = Duration::from_secs(1);
 const VOICE_WATCHDOG_POLL: Duration = Duration::from_millis(50);
 const HEARTBEAT_IDLE: Duration = Duration::from_secs(25);
 const HEARTBEAT_PONG_TIMEOUT: Duration = Duration::from_secs(10);
@@ -153,6 +155,8 @@ struct Shared {
     bound_port: AtomicU16,
     last_error: Mutex<Option<String>>,
     next_conn_id: AtomicU64,
+    /// 每次踢掉所有连接（停服务、换配对码、断开全部）加一；连接线程据此停止执行指令。
+    kick_epoch: AtomicU64,
     active_handlers: AtomicUsize,
     clients: Mutex<HashMap<u64, ClientInfo>>,
     writers: Mutex<HashMap<u64, Arc<Mutex<TcpStream>>>>,
@@ -357,12 +361,15 @@ impl Shared {
         Some(import_event(&bundle))
     }
 
+    /// 只关发送方向：先发出的 `server_closing` / 关闭帧随 FIN 一起送达手机。直接 `Shutdown::Both`
+    /// 在 Windows 上会在手机读到通知前把连接重置掉。读方向由各连接线程排空后再关（见 `connection_loop`）。
     fn kick_all(&self) {
+        self.kick_epoch.fetch_add(1, Ordering::SeqCst);
         let writers: Vec<Arc<Mutex<TcpStream>>> = lock(&self.writers).values().cloned().collect();
         for w in writers {
             let mut s = lock(&w);
             let _ = ws::send_ws_close(&mut *s);
-            let _ = s.shutdown(Shutdown::Both);
+            let _ = s.shutdown(Shutdown::Write);
         }
     }
 }
@@ -413,6 +420,7 @@ impl Server {
                 bound_port: AtomicU16::new(0),
                 last_error: Mutex::new(None),
                 next_conn_id: AtomicU64::new(1),
+                kick_epoch: AtomicU64::new(0),
                 active_handlers: AtomicUsize::new(0),
                 clients: Mutex::new(HashMap::new()),
                 writers: Mutex::new(HashMap::new()),
@@ -628,6 +636,10 @@ fn bind_with_fallback(host: &str, preferred: u16) -> Result<TcpListener, String>
     candidates.extend((DEFAULT_PORT..=PORT_SCAN_END).filter(|p| *p != preferred));
     let mut last = String::new();
     for port in candidates {
+        if loopback_taken(host, port) {
+            last = format!("{port}: 本机地址 127.0.0.1 已被其他程序占用");
+            continue;
+        }
         match TcpListener::bind((host, port)) {
             Ok(l) => return Ok(l),
             Err(e) => last = format!("{port}: {e}"),
@@ -636,6 +648,14 @@ fn bind_with_fallback(host: &str, preferred: u16) -> Result<TcpListener, String>
     Err(format!(
         "端口 {preferred} 和 {DEFAULT_PORT}–{PORT_SCAN_END} 都被占用（{last}）"
     ))
+}
+
+/// 绑在全部地址（`0.0.0.0`）上时，别的程序只占了 `127.0.0.1` 的同一端口，绑定照样成功，
+/// 但电脑端窗口里的配置面板连 `127.0.0.1` 会连到那个程序，误报「连上电脑才能改」（12-09 实际遇到）。
+/// 所以先确认本机地址的这个端口空着，否则换下一个端口。
+fn loopback_taken(host: &str, port: u16) -> bool {
+    let wildcard = host.parse::<IpAddr>().is_ok_and(|ip| ip.is_unspecified());
+    wildcard && TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err()
 }
 
 struct HandlerSlot(Arc<Shared>);
@@ -793,9 +813,18 @@ fn connection_loop(
     let mut ws_state = ws::WsFragmentState::default();
     let mut last_activity = Instant::now();
     let mut ping_sent_at: Option<Instant> = None;
+    let my_epoch = shared.kick_epoch.load(Ordering::SeqCst);
+    let mut kicked_at: Option<Instant> = None;
 
     loop {
-        if shared.stopping.load(Ordering::SeqCst) {
+        // 被踢（停服务 / 换配对码 / 断开全部）后不再执行任何指令，只把手机发来的数据读空，
+        // 等手机关闭或 KICK_DRAIN 到时再断，避免 Windows 上未读数据触发重置、冲掉已发出的通知。
+        if kicked_at.is_none()
+            && (shared.stopping.load(Ordering::SeqCst) || shared.kick_epoch.load(Ordering::SeqCst) != my_epoch)
+        {
+            kicked_at = Some(Instant::now());
+        }
+        if kicked_at.is_some_and(|t| t.elapsed() >= KICK_DRAIN) {
             return authed;
         }
         if authed.is_none() && Instant::now() >= deadline {
@@ -810,6 +839,9 @@ fn connection_loop(
                 f
             }
             Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                if kicked_at.is_some() {
+                    continue;
+                }
                 if authed.is_some() {
                     if let Some(sent_at) = ping_sent_at {
                         if sent_at.elapsed() >= HEARTBEAT_PONG_TIMEOUT {
@@ -827,6 +859,18 @@ fn connection_loop(
             }
             Err(_) => return authed,
         };
+        // 读帧时可能正好被踢：执行前再查一次，不能让踢人之后到达的指令漏过去。
+        if kicked_at.is_none()
+            && (shared.stopping.load(Ordering::SeqCst) || shared.kick_epoch.load(Ordering::SeqCst) != my_epoch)
+        {
+            kicked_at = Some(Instant::now());
+        }
+        if kicked_at.is_some() {
+            if matches!(frame, WsFrame::Close) {
+                return authed;
+            }
+            continue;
+        }
         let text = match frame {
             WsFrame::Text(t) => t,
             WsFrame::Binary(_) | WsFrame::Pong(_) => continue,
@@ -1328,6 +1372,8 @@ fn execute(
         }
         msg::TEXT => {
             let text = s("text", "");
+            // 只记字数，不记内容。
+            log::info!("收到文字 {} 个字", text.chars().count());
             input
                 .text(truncate_utf8(&text, MAX_TEXT_BYTES))
                 .map(|_| None)
@@ -1499,3 +1545,19 @@ fn handle_voice(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wildcard_bind_skips_port_held_on_loopback_by_another_program() {
+        let squatter = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = squatter.local_addr().unwrap().port();
+        assert!(loopback_taken("0.0.0.0", port), "127.0.0.1 被占时应判定为占用");
+        assert!(!loopback_taken("127.0.0.1", port), "只监听本机地址时不需要额外探测");
+        drop(squatter);
+        assert!(!loopback_taken("0.0.0.0", port), "端口空着时不应判定占用");
+    }
+}
+

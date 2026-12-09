@@ -3480,7 +3480,8 @@ private fun UpdateSettingsSection() {
                 AppUpdater.State.Checking -> "正在检查…" to RhTokens.InkSecondary
                 is AppUpdater.State.UpToDate -> "已是最新版本" to RhTokens.Good
                 is AppUpdater.State.Available -> "发现新版本 ${s.info.version}" to RhTokens.Accent
-                is AppUpdater.State.Downloading -> "正在下载 ${s.info.version}… ${s.percent}%" to RhTokens.Accent
+                is AppUpdater.State.Downloading ->
+                    (if (s.attempt > 1) "直连较慢，已换备用线路 ${s.attempt - 1}… ${s.percent}%" else "正在下载 ${s.info.version}… ${s.percent}%") to RhTokens.Accent
                 is AppUpdater.State.ReadyToInstall -> "${s.info.version} 已下载并通过校验，点安装" to RhTokens.Good
                 is AppUpdater.State.Failed -> s.message to RhTokens.Danger
             }
@@ -3551,7 +3552,12 @@ private fun UpdatePromptHost() {
             AlertDialog(
                 onDismissRequest = {},
                 title = { Text("正在下载 ${s.info.version}") },
-                text = { Text("已下载 ${s.percent}%，完成后会自动核对签名并打开系统安装。") },
+                text = {
+                    Text(
+                        if (s.attempt > 1) "直连较慢，已换备用线路 ${s.attempt - 1}（已下载 ${s.percent}%）。完成后会自动核对签名并打开系统安装。"
+                        else "已下载 ${s.percent}%，完成后会自动核对签名并打开系统安装。",
+                    )
+                },
                 confirmButton = { TextButton(onClick = { following = false }) { Text("后台下载") } },
             )
         }

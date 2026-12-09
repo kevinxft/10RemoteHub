@@ -9,7 +9,8 @@
 
 use remotehub_core::updater::{
     BUNDLED_UPDATE_PUBLIC_KEY_PEM, DEFAULT_UPDATE_FEED_URL, MAX_INSTALLER_BYTES,
-    MAX_MANIFEST_BYTES, ReleaseInfo, UpdatePreferences, current_platform_target, is_newer_version,
+    MAX_MANIFEST_BYTES, ReleaseInfo, UpdatePreferences, current_platform_target, github_download_sources,
+    is_newer_version,
     parse_release_manifest, parse_sha256sums_for_asset, sanitize_asset_filename,
     validate_update_url, verify_rsa_sha256_signature,
 };
@@ -99,6 +100,21 @@ fn build_http_client(current_version: &str, timeout_secs: u64) -> Result<reqwest
         .timeout(Duration::from_secs(timeout_secs))
         .build()
         .map_err(|e| format!("初始化网络客户端失败：{e}"))
+}
+
+/// 直连 GitHub 只等 10 秒响应，不通就依次换代下载线路（每条等 30 秒）。返回第一条成功响应。
+async fn send_via_mirrors(client: &reqwest::Client, url: &str) -> Result<reqwest::Response, String> {
+    let mut last = String::from("超时");
+    for (i, src) in github_download_sources(url).iter().enumerate() {
+        let wait = Duration::from_secs(if i == 0 { 10 } else { 30 });
+        match tokio::time::timeout(wait, client.get(src).send()).await {
+            Ok(Ok(resp)) if resp.status().is_success() => return Ok(resp),
+            Ok(Ok(resp)) => last = format!("HTTP {}", resp.status().as_u16()),
+            Ok(Err(e)) => last = e.to_string(),
+            Err(_) => last = "超时".to_string(),
+        }
+    }
+    Err(format!("直连和备用线路都没下载成功：{last}"))
 }
 
 fn hex_digest(digest: &[u8]) -> String {
@@ -200,7 +216,7 @@ pub async fn fetch_update_check_with_key(
         // Never allow an unsigned release-notes hash to be treated as publisher-verified.
         release.expected_sha256 = None;
         release.signature_verified = false;
-        if let Ok(sums_resp) = client.get(&sums_url).send().await {
+        if let Ok(sums_resp) = send_via_mirrors(&client, &sums_url).await {
             if sums_resp.status().is_success() {
                 if let Ok(sums_bytes) =
                     read_response_bytes_limited(sums_resp, MAX_CHECKSUMS_BYTES, "校验清单").await
@@ -209,7 +225,7 @@ pub async fn fetch_update_check_with_key(
                         .ok()
                         .and_then(|t| parse_sha256sums_for_asset(t, &release.asset_name));
                     if let Some(sig_url) = release.signature_url.clone() {
-                        if let Ok(sig_resp) = client.get(&sig_url).send().await {
+                        if let Ok(sig_resp) = send_via_mirrors(&client, &sig_url).await {
                             if sig_resp.status().is_success() {
                                 let sig_bytes = read_response_bytes_limited(
                                     sig_resp,
@@ -325,7 +341,7 @@ where
             });
             return Err("已取消下载".to_string());
         }
-        res = client.get(&url).send() => {
+        res = send_via_mirrors(&client, &url) => {
             res.map_err(|e| format!("下载安装包失败：{e}"))?
         }
     };

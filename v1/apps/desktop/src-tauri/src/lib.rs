@@ -3687,6 +3687,7 @@ fn run_desktop(config_dir_override: Option<PathBuf>, start_hidden: bool, _mappin
             }
 
             // 1b. Bind & auto-start LAN Phone QR Remote if previously enabled by the user
+            phone_remote_cmds::install_phone_remote_log(&default_config_dir().join("logs"));
             phone_remote_cmds::bind_phone_events(&handle, &rt.phone_remote);
             if rt.phone_remote.config().enabled {
                 if let Err(e) = rt.phone_remote.start() {

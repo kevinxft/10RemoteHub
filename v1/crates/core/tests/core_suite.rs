@@ -2485,3 +2485,14 @@ fn full_104_key_chords_and_multi_key_selections_validate_cleanly() {
     }
     assert!(validate_keys(&all_win_104, false, Some("darwin")).is_ok());
 }
+
+#[test]
+fn github_downloads_fall_back_to_mirrors_in_order() {
+    use remotehub_core::updater::{GITHUB_DOWNLOAD_MIRRORS, github_download_sources};
+    let u = "https://github.com/yizhixiaoheigou/10RemoteHub/releases/download/v1.0.0-rc.1/SHA256SUMS.txt";
+    let s = github_download_sources(u);
+    assert_eq!(s[0], u);
+    assert_eq!(s.len(), 1 + GITHUB_DOWNLOAD_MIRRORS.len());
+    assert_eq!(s[1], format!("https://gh-proxy.com/{u}"));
+    assert_eq!(github_download_sources("http://127.0.0.1:8799/latest.json"), vec!["http://127.0.0.1:8799/latest.json"]);
+}

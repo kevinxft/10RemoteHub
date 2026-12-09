@@ -40,6 +40,16 @@ object AppUpdater {
     private const val AUTO_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000L
     private const val MAX_APK_BYTES = 250L * 1024 * 1024
 
+    /**
+     * 国内直连 GitHub 下载常超时（12-09 小米 14 无代理实测 40 秒无响应），按顺序换这些代下载线路。
+     * 线路只转发文件：清单签名与安装包哈希照常校验，被改过的内容一律拒装。同日实测可用且内容一致。
+     */
+    internal val DOWNLOAD_MIRRORS = listOf("https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/")
+
+    private data class Timeouts(val connectMs: Int, val readMs: Int)
+    private val DIRECT = Timeouts(8_000, 10_000)
+    private val MIRROR = Timeouts(15_000, 60_000)
+
     // Same publisher key as v1/crates/core/src/update-public.pem.
     private const val PUBLIC_KEY_PEM = """-----BEGIN PUBLIC KEY-----
 MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEApi1de0ZZZxZSnCJQtPmY
@@ -73,7 +83,7 @@ oaJ0WKWCkq9j5P55noQ+CgVzKGWy2z/0LKj4S0+XKNdrAgMBAAE=
         data class UpToDate(val current: String) : State()
         /** [prompt] is true when found by the background check and the user has not dismissed it yet. */
         data class Available(val info: ReleaseInfo, val prompt: Boolean) : State()
-        data class Downloading(val info: ReleaseInfo, val percent: Int) : State()
+        data class Downloading(val info: ReleaseInfo, val percent: Int, val attempt: Int = 1) : State()
         data class ReadyToInstall(val info: ReleaseInfo, val apk: File) : State()
         data class Failed(val message: String, val info: ReleaseInfo? = null) : State()
     }
@@ -134,19 +144,20 @@ oaJ0WKWCkq9j5P55noQ+CgVzKGWy2z/0LKj4S0+XKNdrAgMBAAE=
     /** Downloads the signed checksum list, then the APK, and only keeps the APK when its hash matches. */
     suspend fun downloadAndVerify(ctx: Context, info: ReleaseInfo) {
         _state.value = State.Downloading(info, 0)
+        skipDirect = false
         _state.value = try {
             withContext(Dispatchers.IO) {
                 val sumsUrl = info.sumsUrl ?: error("发布页缺少校验清单")
                 val sigUrl = info.sigUrl ?: error("发布页缺少发布者签名")
-                val sums = httpBytes(ctx, sumsUrl, 1_000_000)
-                val sig = httpBytes(ctx, sigUrl, 4_096)
+                val sums = viaSources(info, sumsUrl) { url, t, _ -> httpBytes(ctx, url, 1_000_000, t) }
+                val sig = viaSources(info, sigUrl) { url, t, _ -> httpBytes(ctx, url, 4_096, t) }
                 if (!verifySignature(sums, sig, publisherKey())) error("发布者签名校验未通过，已取消")
                 val expected = parseSha256Sums(String(sums, Charsets.UTF_8), info.apkName)
                     ?: error("校验清单里没有这个安装包")
                 val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
                 dir.listFiles()?.forEach { it.delete() }
                 val apk = File(dir, info.apkName)
-                val actual = downloadWithHash(ctx, info, apk)
+                val actual = viaSources(info, info.apkUrl) { url, t, line -> downloadWithHash(ctx, info, url, apk, line, t) }
                 if (!actual.equals(expected, ignoreCase = true)) {
                     apk.delete()
                     error("安装包校验不一致，已删除，请稍后重试")
@@ -211,19 +222,19 @@ oaJ0WKWCkq9j5P55noQ+CgVzKGWy2z/0LKj4S0+XKNdrAgMBAAE=
         )
     }
 
-    private fun open(ctx: Context, url: String): HttpURLConnection =
+    private fun open(ctx: Context, url: String, t: Timeouts = Timeouts(20_000, 30_000)): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 30_000
+            connectTimeout = t.connectMs
+            readTimeout = t.readMs
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "10RemoteHub-Android/${currentVersion(ctx)}")
             setRequestProperty("Accept", if (url == LATEST_URL) "application/vnd.github+json" else "application/octet-stream")
         }
 
-    private fun httpBytes(ctx: Context, url: String, limit: Int): ByteArray {
-        val c = open(ctx, url)
+    private fun httpBytes(ctx: Context, url: String, limit: Int, t: Timeouts = Timeouts(20_000, 30_000)): ByteArray {
+        val c = open(ctx, url, t)
         try {
-            if (c.responseCode !in 200..299) error("服务器返回 ${c.responseCode}")
+            if (c.responseCode !in 200..299) throw java.io.IOException("服务器返回 ${c.responseCode}")
             val out = java.io.ByteArrayOutputStream()
             c.inputStream.use { input ->
                 val buf = ByteArray(16 * 1024)
@@ -240,10 +251,36 @@ oaJ0WKWCkq9j5P55noQ+CgVzKGWy2z/0LKj4S0+XKNdrAgMBAAE=
         }
     }
 
-    private fun downloadWithHash(ctx: Context, info: ReleaseInfo, dest: File): String {
-        val c = open(ctx, info.apkUrl)
+    /** 直连 GitHub 不通时依次换备用线路；第几条线路（1 = 直连）同步到界面。校验类失败不换线路。 */
+    // 同一次更新里直连失败过，后面的文件就不再白等直连。
+    @Volatile
+    private var skipDirect = false
+
+    private fun <T> viaSources(info: ReleaseInfo, url: String, block: (url: String, t: Timeouts, line: Int) -> T): T {
+        var last: java.io.IOException? = null
+        downloadSources(url).forEachIndexed { i, src ->
+            val line = i + 1
+            if (line == 1 && skipDirect && i < downloadSources(url).lastIndex) return@forEachIndexed
+            if (line > 1) _state.value = State.Downloading(info, 0, line)
+            try {
+                return block(src, if (line == 1) DIRECT else MIRROR, line)
+            } catch (e: java.io.IOException) {
+                Log.w(TAG, "line $line failed (${URL(src).host}): ${e.message}")
+                if (line == 1) skipDirect = true
+                last = e
+            }
+        }
+        throw java.io.IOException("直连和备用线路都没下载成功，请稍后再试（${last?.message ?: "超时"}）")
+    }
+
+    /** 只有 GitHub 的下载地址才走代下载线路；测试用的本机地址只直连。 */
+    internal fun downloadSources(url: String): List<String> =
+        if (url.startsWith("https://github.com/")) listOf(url) + DOWNLOAD_MIRRORS.map { it + url } else listOf(url)
+
+    private fun downloadWithHash(ctx: Context, info: ReleaseInfo, url: String, dest: File, attempt: Int, t: Timeouts): String {
+        val c = open(ctx, url, t)
         try {
-            if (c.responseCode !in 200..299) error("下载失败：服务器返回 ${c.responseCode}")
+            if (c.responseCode !in 200..299) throw java.io.IOException("服务器返回 ${c.responseCode}")
             val total = c.contentLengthLong.takeIf { it > 0 } ?: info.apkSize
             val md = MessageDigest.getInstance("SHA-256")
             var done = 0L
@@ -261,7 +298,7 @@ oaJ0WKWCkq9j5P55noQ+CgVzKGWy2z/0LKj4S0+XKNdrAgMBAAE=
                         val p = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
                         if (p != lastPercent) {
                             lastPercent = p
-                            _state.value = State.Downloading(info, p)
+                            _state.value = State.Downloading(info, p, attempt)
                         }
                     }
                 }

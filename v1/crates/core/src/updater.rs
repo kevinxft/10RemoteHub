@@ -15,6 +15,19 @@ pub const DEFAULT_UPDATE_FEED_URL: &str =
 pub const DEFAULT_RELEASES_PAGE_URL: &str =
     "https://github.com/yizhixiaoheigou/10RemoteHub/releases";
 pub const MAX_MANIFEST_BYTES: usize = 2_000_000;
+/// 国内直连 GitHub 的下载地址常超时（2026-12-09 无代理手机实测 40 秒无响应），按顺序换这些代下载线路。
+/// 线路只转发文件：清单签名与安装包 SHA-256 照常校验，被改过的内容一律拒装。同日实测可用且内容一致。
+pub const GITHUB_DOWNLOAD_MIRRORS: [&str; 3] =
+    ["https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/"];
+
+/// 下载顺序：先直连，只有 GitHub 的下载地址才追加代下载线路（自定义更新源和本机测试地址只直连）。
+pub fn github_download_sources(url: &str) -> Vec<String> {
+    let mut out = vec![url.to_string()];
+    if url.starts_with("https://github.com/") {
+        out.extend(GITHUB_DOWNLOAD_MIRRORS.iter().map(|m| format!("{m}{url}")));
+    }
+    out
+}
 pub const MAX_INSTALLER_BYTES: u64 = 250_000_000;
 pub const MAX_PRE_UPDATE_BACKUPS: usize = 10;
 pub const BUNDLED_UPDATE_PUBLIC_KEY_PEM: &str = include_str!("update-public.pem");

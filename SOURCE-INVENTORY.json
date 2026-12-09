@@ -1,5 +1,5 @@
 {
- "version": "1.0.0-rc.1",
+ "version": "1.0.0-rc.2",
  "files": [
   {
    "path": ".gitignore",
@@ -8,8 +8,8 @@
   },
   {
    "path": "CHANGELOG.md",
-   "size": 45410,
-   "sha256": "473055d2dcf06c9a2f4e1828061e379a965b6287f9b0ba544fda804c171f0a49"
+   "size": 46728,
+   "sha256": "eab4ac4569d95d8d3dfd039d08e70300bfdfaf2840e58d18eeecf186885e2298"
   },
   {
    "path": "CONTRIBUTING.en.md",
@@ -29,17 +29,17 @@
   {
    "path": "README.en.md",
    "size": 13949,
-   "sha256": "e2a91f0436cf41afa5145c9bf54a29785a65c911fe87797fea763f52475346ef"
+   "sha256": "e3deca1089cf614e924785bfca3ed4151bf6c692a902b0ad2e662da5e300d27c"
   },
   {
    "path": "README.md",
    "size": 12476,
-   "sha256": "133b5259446e065aec35e6fe1fcac5cd40f73a6d578e94b43b88484ef0c9f4c7"
+   "sha256": "5e7b96322d83d02680be2f1c36f55ddf475b88b2dc864430492a60ec4f414574"
   },
   {
    "path": "SECURITY.en.md",
    "size": 1929,
-   "sha256": "fe5ccc0aea4db34f282d5799b1b53790173d88b3c52805fe92cbb47b1c7962a9"
+   "sha256": "0fed86fbd744b164092a15bd5f01379e84883f0f494e57a5fb20e92a92eda57c"
   },
   {
    "path": "SECURITY.md",
@@ -69,12 +69,12 @@
   {
    "path": "v1/Cargo.lock",
    "size": 27751,
-   "sha256": "c2eabaa875d7c3d341192421dc73211b5b08f818587831b8b40938bd3d208f01"
+   "sha256": "f71b9b8c8fb312ddf711d89ce2ee07fdaa6592f42f2b810a801e0f4b0bf557e3"
   },
   {
    "path": "v1/Cargo.toml",
    "size": 822,
-   "sha256": "cfb31a8f7327f4219966d6a139ebeae6e25969480bd13b95f010431477697faf"
+   "sha256": "7d814fa46886ba10327d19c1b22d8a0c59c257d36925584b490518aea675ce4f"
   },
   {
    "path": "v1/README.en.md",
@@ -84,7 +84,7 @@
   {
    "path": "v1/README.md",
    "size": 2890,
-   "sha256": "1856e4b57a0876bf16cd8d92fcfc956b62f434eb1a818d355a426bc6d147529d"
+   "sha256": "46aeecbce36af605b8b06fa1080ae3272ff7eee7e97e31e4e87ae3a225dab688"
   },
   {
    "path": "v1/SKILL.en.md",
@@ -99,7 +99,7 @@
   {
    "path": "v1/apps/android/app/build.gradle.kts",
    "size": 1760,
-   "sha256": "a74ceb3d4b135e1ca243b53d1fb4ac17c57fd758113074463a4660353c0fda07"
+   "sha256": "1172bb22f36cbd9733233bc9e27bf8814c97be950d79b812bb55a34aaf3bc5a9"
   },
   {
    "path": "v1/apps/android/app/proguard-rules.pro",
@@ -113,8 +113,8 @@
   },
   {
    "path": "v1/apps/android/app/src/debug/java/org/remotehub/android/DebugHidTestReceiver.kt",
-   "size": 3371,
-   "sha256": "dca196c81c0099f669c134169b0830b58ef2439b17115e442481b5e4f9fd1d94"
+   "size": 5544,
+   "sha256": "1f4f446008a8afe630be01d215bcae8244827138d31081aa2e0a61eaa30fb7fe"
   },
   {
    "path": "v1/apps/android/app/src/debug/res/xml/debug_network_security.xml",
@@ -158,8 +158,8 @@
   },
   {
    "path": "v1/apps/android/app/src/main/java/org/remotehub/android/core/AppUpdater.kt",
-   "size": 15081,
-   "sha256": "5f93a56b0a41c7295e84c8836a393339665ab0c583ad0b10d293061a2876b4b9"
+   "size": 17450,
+   "sha256": "b0b22532cd50afc3138b700a0896584c2fb0c69239fc4bb1c7181cac12e0304b"
   },
   {
    "path": "v1/apps/android/app/src/main/java/org/remotehub/android/core/LocalMobileCoreBridge.kt",
@@ -218,8 +218,8 @@
   },
   {
    "path": "v1/apps/android/app/src/main/java/org/remotehub/android/ui/MainActivity.kt",
-   "size": 167649,
-   "sha256": "08f421c167501d96bf32a32c31dc12ace7ce1b7d104cb03eb1662f5273436a7a"
+   "size": 168035,
+   "sha256": "017b3e23376416e5287991f7eab2fdd503c69db035248392bd8301c51e37b1f3"
   },
   {
    "path": "v1/apps/android/app/src/main/java/org/remotehub/android/ui/OemPermissionGuide.kt",
@@ -318,8 +318,8 @@
   },
   {
    "path": "v1/apps/android/app/src/test/java/org/remotehub/android/AppUpdaterTest.kt",
-   "size": 2364,
-   "sha256": "e4726d0b3d7e846681c699521321bcdcc3da7a244619a876c458911fd80134db"
+   "size": 2838,
+   "sha256": "86b74f0a6cee3288c64c2ae171c1c7356425b8c4bb24245a398ef0d7be5c23b9"
   },
   {
    "path": "v1/apps/android/app/src/test/java/org/remotehub/android/CopyContractTest.kt",
@@ -354,7 +354,7 @@
   {
    "path": "v1/apps/desktop/package.json",
    "size": 568,
-   "sha256": "c75c3010a347b4b0515c476955ce01c3949e44d8abd0f6f76355988edf24ec09"
+   "sha256": "baff79839466f1648f61452529f9d0653266acf2e0e64542fb91e3f302ab5beb"
   },
   {
    "path": "v1/apps/desktop/packaging/linux/postinst",
@@ -374,7 +374,7 @@
   {
    "path": "v1/apps/desktop/packaging/macos/build_setup_pkg.sh",
    "size": 12402,
-   "sha256": "5a48091fcc00be193c60a9d96a1299ac6a7be2b72564ad10408f932b4a6cac63"
+   "sha256": "b1ea9332529851b749f3843c382ec1d3d7d30183030f145c2e10d2cc5dd43d6e"
   },
   {
    "path": "v1/apps/desktop/packaging/macos/uninstall_macos.sh",
@@ -384,7 +384,7 @@
   {
    "path": "v1/apps/desktop/packaging/windows/build_setup_exe.ps1",
    "size": 6252,
-   "sha256": "da80606b188977ab521b53ac59150a2b94f3ad4ec97cf7f9693af97c149ddbfd"
+   "sha256": "692001c98b1f1e4607c53bc349a355d15c275997dd94e33b4beb33cb2fc8caf8"
   },
   {
    "path": "v1/apps/desktop/pnpm-lock.yaml",
@@ -538,13 +538,13 @@
   },
   {
    "path": "v1/apps/desktop/src-tauri/Cargo.lock",
-   "size": 125865,
-   "sha256": "6a51cc21fe4d8a351dc4328ad7ba5afa408785199b95a8511e441f78da1a1c1d"
+   "size": 125873,
+   "sha256": "32dc3598c7d000e1af5af9da12b338ce065e489550e871df26d4711e535c8e59"
   },
   {
    "path": "v1/apps/desktop/src-tauri/Cargo.toml",
-   "size": 1704,
-   "sha256": "138aa2207c0ef91582b9cf91ce067ddef84e2214296b54cb53f372433d63ce2b"
+   "size": 1750,
+   "sha256": "1879b43dd25853fc753f304219567054818646987f873d27f0e3cd95f49ed201"
   },
   {
    "path": "v1/apps/desktop/src-tauri/Info.plist",
@@ -908,8 +908,8 @@
   },
   {
    "path": "v1/apps/desktop/src-tauri/src/lib.rs",
-   "size": 180626,
-   "sha256": "a242858abf3edbbb9fbe1a63d7df758eb881895918a5e8157a482284bf916adb"
+   "size": 180719,
+   "sha256": "df73492216f930401209858a6505d5a01d9cf5328abc935e184b6eb8ef5b69ae"
   },
   {
    "path": "v1/apps/desktop/src-tauri/src/main.rs",
@@ -923,18 +923,18 @@
   },
   {
    "path": "v1/apps/desktop/src-tauri/src/phone_remote_cmds.rs",
-   "size": 6550,
-   "sha256": "667d7a70920216633d74aee25c8f7d9e7577839b4f77bc5713de1849639fa804"
+   "size": 8118,
+   "sha256": "9713125460abbee76c5d1691d26b676d05f0c01816803389dbc16c8419aa1d0a"
   },
   {
    "path": "v1/apps/desktop/src-tauri/src/updater.rs",
-   "size": 55436,
-   "sha256": "b0b3f0c0e601b0e7ca015c9aeb00111a3cc0bc552177552d5eb042cada80422c"
+   "size": 56317,
+   "sha256": "7bb0abb3faec14d9e7c7cde2fa0728ba369b87f1b7987abbd08a7ea823af3063"
   },
   {
    "path": "v1/apps/desktop/src-tauri/tauri.conf.json",
    "size": 2253,
-   "sha256": "a8afd68c1424af959326068ccd7fef53826fb85be7b57d0e0991fde574c1cb6d"
+   "sha256": "2df3223419579654fba3211ef2d1a31e5d9cbf4ee255c0f93f036e692f995eb7"
   },
   {
    "path": "v1/apps/desktop/src/App.tsx",
@@ -954,7 +954,7 @@
   {
    "path": "v1/apps/desktop/src/__tests__/enrollment.test.ts",
    "size": 5301,
-   "sha256": "efe0a95096a55bee7f74ac4d4b6f3fea53583e79132459d8d9a078affb9b0102"
+   "sha256": "669067e942967a0024464548e0925757609b94032a5fff5e70d339fd7248142c"
   },
   {
    "path": "v1/apps/desktop/src/__tests__/i18n.test.ts",
@@ -994,7 +994,7 @@
   {
    "path": "v1/apps/desktop/src/api.ts",
    "size": 40690,
-   "sha256": "7fb3805322b1af47dcacc06dcee05275d0845a4162f855dfc6bb62564c96d445"
+   "sha256": "d06371287e0374efaeee45b5606e9b140db55ed128bfc32b7549ec0ad05ee86e"
   },
   {
    "path": "v1/apps/desktop/src/assets/app-icon.svg",
@@ -1423,13 +1423,13 @@
   },
   {
    "path": "v1/crates/core/src/updater.rs",
-   "size": 34080,
-   "sha256": "8be62409d4c5fbccfa70e2f4c9cea483cc691d6e58905579d08864c74a894ea7"
+   "size": 34881,
+   "sha256": "a12e1f27e9ac244025079e8495c7a83b947bec883c28ddc5ab73447e87dd9ba6"
   },
   {
    "path": "v1/crates/core/tests/core_suite.rs",
-   "size": 104393,
-   "sha256": "7d0f40dd921e3b7cb9c1377e9c87b60e99fd5d7a7fb17244cbbe91e0652f9e05"
+   "size": 104955,
+   "sha256": "dae026f0ab61b52a8d8e930b98460d7ae25e8dba6f55f6cfbe2eaa5509ca3ed4"
   },
   {
    "path": "v1/crates/ffi-mobile/Cargo.toml",
@@ -1664,7 +1664,7 @@
   {
    "path": "v1/crates/phone-remote/examples/headless_server.rs",
    "size": 1507,
-   "sha256": "414cb9230f32e19bf4218a1c4bf242694a9737a435c86fe760ce5a89c226712e"
+   "sha256": "f03eda74fe9a98f02b02837ad59d608a26613d6249f012fe05a2c666ff16ce19"
   },
   {
    "path": "v1/crates/phone-remote/src/apps.rs",
@@ -1723,8 +1723,8 @@
   },
   {
    "path": "v1/crates/phone-remote/src/server.rs",
-   "size": 56200,
-   "sha256": "1d6790b1e21fc8a9c1711f851dcfed145b7d2c7a19e28290784216551e8dd062"
+   "size": 59448,
+   "sha256": "b241c43df8f76c0c1e788a420d602b3835e36fb45f768ee68052e2decc632e02"
   },
   {
    "path": "v1/crates/phone-remote/src/voice.rs",
@@ -1743,8 +1743,8 @@
   },
   {
    "path": "v1/crates/phone-remote/tests/server_e2e.rs",
-   "size": 33769,
-   "sha256": "4a126332e481a3aa5e04ed388ae9c58dd5995515be0e2104b646e11fbb33758a"
+   "size": 34425,
+   "sha256": "5b9d1e6a602a2a17e6568901eec24f2d06826ab7101efa25282bf1595a2c1d17"
   },
   {
    "path": "v1/crates/runtime/Cargo.toml",
@@ -1824,7 +1824,7 @@
   {
    "path": "v1/docs/PARITY-0.3.1.md",
    "size": 8268,
-   "sha256": "9773e6ac76c95664b31dac3e9d01b1daac7696a985ea415fb79579162b22f808"
+   "sha256": "12b07581f99d1c204158e04f680460ab994d4a56d6c722ae355d07ae0c10dcdd"
   },
   {
    "path": "v1/docs/REMOTE-TYPES.en.md",

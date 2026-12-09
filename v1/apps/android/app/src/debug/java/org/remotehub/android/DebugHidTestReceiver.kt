@@ -23,6 +23,12 @@ class DebugHidTestReceiver : BroadcastReceiver() {
         val ctrl = RemoteSessionRuntime.get(context.applicationContext)
         val main = Handler(Looper.getMainLooper())
 
+        val probe = intent.getStringExtra("probe_urls")?.trim().orEmpty()
+        if (probe.isNotEmpty()) {
+            Thread { probeUrls(probe.split(",").map { it.trim() }.filter { it.isNotEmpty() }) }.start()
+            return
+        }
+
         if (intent.hasExtra("update_feed")) {
             val feed = intent.getStringExtra("update_feed")?.trim().orEmpty()
             org.remotehub.android.core.AppUpdater.testFeedUrl = feed.ifEmpty { null }
@@ -65,4 +71,42 @@ class DebugHidTestReceiver : BroadcastReceiver() {
             main.postDelayed({ ctrl.injectSyntheticHidEdge(trigger, false) }, holdMs)
         }
     }
+
+    /** 在手机自己的网络上依次下载各地址，记录耗时、大小和内容哈希（测国内 GitHub / 镜像可用性）。 */
+    private fun probeUrls(urls: List<String>) {
+        for (u in urls) {
+            val t0 = android.os.SystemClock.elapsedRealtime()
+            val line = runCatching {
+                val c = (java.net.URL(u).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 20_000
+                    readTimeout = 40_000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "10RemoteHub-Android-probe")
+                }
+                try {
+                    val code = c.responseCode
+                    val first = android.os.SystemClock.elapsedRealtime() - t0
+                    val md = java.security.MessageDigest.getInstance("SHA-256")
+                    var n = 0L
+                    (if (code in 200..299) c.inputStream else c.errorStream)?.use { input ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val r = input.read(buf)
+                            if (r < 0) break
+                            md.update(buf, 0, r)
+                            n += r
+                        }
+                    }
+                    val total = android.os.SystemClock.elapsedRealtime() - t0
+                    val hash = md.digest().joinToString("") { "%02x".format(it) }.take(16)
+                    "code=$code first=${first}ms total=${total}ms bytes=$n sha=$hash host=${c.url.host}"
+                } finally {
+                    c.disconnect()
+                }
+            }.getOrElse { "FAIL ${it.javaClass.simpleName}: ${it.message} after ${android.os.SystemClock.elapsedRealtime() - t0}ms" }
+            Log.d("10RemoteHub-Probe", "$u -> $line")
+        }
+        Log.d("10RemoteHub-Probe", "PROBE_DONE")
+    }
 }
+
