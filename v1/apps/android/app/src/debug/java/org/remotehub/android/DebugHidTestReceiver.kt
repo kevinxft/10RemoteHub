@@ -15,12 +15,21 @@ import org.remotehub.android.core.RemoteSessionRuntime
  *   adb shell am broadcast -a org.remotehub.android.debug.SIMULATE_HID --es trigger hid:12:240
  *   adb shell am broadcast -a org.remotehub.android.debug.SIMULATE_HID --es seq "hid:7:35,hid:7:33,hid:7:33,hid:7:31,hid:7:35"
  *   adb shell am broadcast -a org.remotehub.android.debug.SIMULATE_HID --es action cursor_toggle
+ *   adb shell am broadcast -a org.remotehub.android.debug.SIMULATE_HID --es update_feed http://127.0.0.1:8799/latest.json
  */
 class DebugHidTestReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if ((context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) == 0) return
         val ctrl = RemoteSessionRuntime.get(context.applicationContext)
         val main = Handler(Looper.getMainLooper())
+
+        if (intent.hasExtra("update_feed")) {
+            val feed = intent.getStringExtra("update_feed")?.trim().orEmpty()
+            org.remotehub.android.core.AppUpdater.testFeedUrl = feed.ifEmpty { null }
+            context.getSharedPreferences("remotehub_updater", Context.MODE_PRIVATE).edit().clear().apply()
+            Log.d("10RemoteHub-Debug", "update test feed=${feed.ifEmpty { "<github>" }}")
+            return
+        }
 
         val directAction = intent.getStringExtra("action")?.trim().orEmpty()
         if (directAction.isNotEmpty()) {

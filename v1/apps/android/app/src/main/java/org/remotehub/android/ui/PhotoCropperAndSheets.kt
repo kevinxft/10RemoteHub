@@ -371,6 +371,12 @@ internal fun GestureActionPickerSheet(
         onPicked: (Float, Float) -> Unit,
         onCancel: () -> Unit,
     ) -> Boolean,
+    onStartUiElementPicker: (
+        jumpPackage: String?,
+        jumpHome: Boolean,
+        onPicked: (org.remotehub.android.core.UiElementSelector) -> Unit,
+        onCancel: () -> Unit,
+    ) -> Boolean,
     onDismiss: () -> Unit,
     onSaveGlobal: (AndroidKeyBinding) -> Unit,
     onSaveLayerOverride: (layerId: String, single: AndroidActionSpec?, doubleTap: AndroidActionSpec?, longPress: AndroidActionSpec?) -> Unit,
@@ -699,6 +705,175 @@ internal fun GestureActionPickerSheet(
                                     lineHeight = 18.sp,
                                     color = Color(0xFF1F2937),
                                 )
+                            }
+                        }
+                    }
+
+                    AndroidKeyAction.BOX_NAV_TOGGLE -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFEBF4FF),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    "框选导航模式（像电视盒子一样逛手机应用）",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF0A84FF),
+                                )
+                                Text(
+                                    "• 按一下此键：自动识别当前屏幕上所有可点的视频卡片、列表和按钮并套上蓝框\n" +
+                                        "• 方向上/下/左/右：在各个卡片框之间一格一格跳（跳到底部继续按下自动翻页）\n" +
+                                        "• 确定键：直接点开当前蓝框选中的卡片或按钮\n" +
+                                        "• 返回键或再按此键：立即退出框选模式",
+                                    fontSize = 12.sp,
+                                    lineHeight = 18.sp,
+                                    color = Color(0xFF1F2937),
+                                )
+                            }
+                        }
+                    }
+
+                    AndroidKeyAction.CLICK_UI_ELEMENT -> {
+                        val existingSelector = org.remotehub.android.core.UiElementSelector.fromJsonOrNull(spec.param)
+
+                        fun launchElementPicker(jumpPkg: String?, jumpHome: Boolean) {
+                            val started = onStartUiElementPicker(
+                                jumpPkg,
+                                jumpHome,
+                                { selector ->
+                                    val niceLabel = selector.friendlySummaryLabel()
+                                    updateCurrentSpec(
+                                        spec.copy(
+                                            param = selector.toJsonString(),
+                                            paramLabel = niceLabel,
+                                        )
+                                    )
+                                    pickerNotice = "已精准采集控件「$niceLabel」（位置上下变化也能自动追踪），点右下角「保存」生效！"
+                                },
+                                {},
+                            )
+                            if (!started) {
+                                pickerNotice = "请先在「设置」里开启无障碍服务，才能弹出跨软件控件框选浮窗。"
+                            } else {
+                                pickerNotice = ""
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFF8FAFC),
+                            border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = "通用控件采集：进入任意软件把当前屏所有按钮框出来，点一下目标蓝框即可记住控件特征；即使界面排版上下浮动也能自动追着点准。",
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.5.sp,
+                                    color = Color(0xFF334155),
+                                )
+
+                                if (existingSelector != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(9.dp),
+                                        color = Color(0xFFECFDF5),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            text = buildString {
+                                                append("当前已绑定：${spec.paramLabel.ifBlank { existingSelector.friendlySummaryLabel() }}")
+                                                if (existingSelector.semanticLabel.isNotBlank()) {
+                                                    append("（特征词：${existingSelector.semanticLabel}）")
+                                                }
+                                            },
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF047857),
+                                        )
+                                    }
+                                }
+
+                                Button(
+                                    onClick = {
+                                        if (editingLayer != null) {
+                                            launchElementPicker(jumpPkg = editingLayer.packageName, jumpHome = false)
+                                        } else {
+                                            launchElementPicker(jumpPkg = null, jumpHome = true)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF)),
+                                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                                ) {
+                                    Text(
+                                        text = if (editingLayer != null) {
+                                            "去「${editingLayer.appName}」里框选采集按钮（推荐）"
+                                        } else {
+                                            "切去目标软件里框选采集按钮（推荐）"
+                                        },
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+
+                                if (editingLayer != null) {
+                                    OutlinedButton(
+                                        onClick = { launchElementPicker(jumpPkg = null, jumpHome = true) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth().height(38.dp),
+                                    ) {
+                                        Text("去桌面或其他软件采集", fontSize = 12.sp, color = Color(0xFF1F2937))
+                                    }
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("或直接填写按钮名称（如：评论、收藏、全屏、发送）", fontSize = 12.sp, color = Color(0xFF5B606A))
+                                    OutlinedTextField(
+                                        value = existingSelector?.semanticLabel.orEmpty(),
+                                        onValueChange = { kw ->
+                                            val clean = kw.trim()
+                                            val updatedSel = (existingSelector ?: org.remotehub.android.core.UiElementSelector(
+                                                packageName = editingLayer?.packageName.orEmpty(),
+                                                anchorNx = 0.88f,
+                                                anchorNy = 0.58f,
+                                            )).copy(
+                                                semanticLabel = clean,
+                                                rawLabel = clean,
+                                            )
+                                            updateCurrentSpec(
+                                                spec.copy(
+                                                    param = updatedSel.toJsonString(),
+                                                    paramLabel = if (clean.isNotBlank()) "点「$clean」" else "点界面按钮",
+                                                )
+                                            )
+                                        },
+                                        placeholder = { Text("例如：评论", fontSize = 13.sp) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedContainerColor = Color.White,
+                                            unfocusedContainerColor = Color.White,
+                                        ),
+                                    )
+                                }
+
+                                if (pickerNotice.isNotBlank()) {
+                                    Text(
+                                        text = pickerNotice,
+                                        fontSize = 12.sp,
+                                        color = if (pickerNotice.startsWith("已精准")) Color(0xFF15803D) else Color(0xFFB45309),
+                                    )
+                                }
                             }
                         }
                     }

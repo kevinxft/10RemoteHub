@@ -271,6 +271,20 @@ impl Platform for RemoteHubPhonePlatform {
         }
     }
 
+    fn type_text(&self, text: &str) -> Option<Result<(), String>> {
+        // macOS：单独发 ⌘ 按下再发 V 的粘贴不被前台程序当成 ⌘V（12-09 实机：剪贴板写进了却粘不出来），
+        // 改用 10RemoteHub 遥控器「输入文本」同一实现（单行逐字输入，多行走带 ⌘ 标记的粘贴）。
+        #[cfg(target_os = "macos")]
+        {
+            return Some(self.backend.type_text(text, false));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = text;
+            None
+        }
+    }
+
     fn clipboard_set(&self, text: &str) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         {

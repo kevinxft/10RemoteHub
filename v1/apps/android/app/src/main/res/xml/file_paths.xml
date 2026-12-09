@@ -2,4 +2,5 @@
 <paths>
     <cache-path name="camera_captures" path="captures/" />
     <files-path name="remote_photos" path="remotes/" />
+    <cache-path name="app_updates" path="updates/" />
 </paths>

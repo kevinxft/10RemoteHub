@@ -256,6 +256,7 @@ data class AndroidSessionUiState(
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val bindings: List<AndroidKeyBinding> = emptyList(),
     val cursorModeActive: Boolean = false,
+    val boxNavModeActive: Boolean = false,
     /** 0 = 慢, 1 = 标准, 2 = 快 */
     val cursorSpeedLevel: Int = 1,
     val nineKeyActive: Boolean = false,
@@ -416,6 +417,7 @@ class RemoteSessionController(
     private val longPressFired = mutableSetOf<String>()
     private val doubleTapFired = mutableSetOf<String>()
     private val awaitingSecondTap = mutableSetOf<String>()
+    private val holdReleaseSwallowUp = mutableSetOf<String>()
 
     private val asrLock = Any()
     private val bindingStore = runCatching { AndroidKeyBindingStore(context.applicationContext) }.getOrNull()
@@ -440,6 +442,7 @@ class RemoteSessionController(
                 activeRemoteId = resolvedActive?.id,
                 bindings = resolvedActive?.bindings ?: emptyList(),
                 cursorModeActive = RemoteAccessibilityService.cursorModeActive,
+                boxNavModeActive = RemoteAccessibilityService.boxNavModeActive,
                 cursorSpeedLevel = bindingStore?.loadCursorSpeedLevel() ?: 1,
                 nineKeyActive = RemoteAccessibilityService.nineKeyActive,
             )
@@ -485,6 +488,18 @@ class RemoteSessionController(
                         "已开启虚拟鼠标：方向键移动，确定键点击，返回键退出。"
                     } else {
                         "已关闭虚拟鼠标，恢复正常按键映射。"
+                    },
+                )
+            }
+        }
+        RemoteAccessibilityService.onBoxNavModeChanged = { active ->
+            _uiState.update {
+                it.copy(
+                    boxNavModeActive = active,
+                    statusMessage = if (active) {
+                        "已开启框选导航：方向键在卡片框间跳格，确定点开，返回退出。"
+                    } else {
+                        "已关闭框选导航，恢复正常按键映射。"
                     },
                 )
             }
@@ -1110,6 +1125,15 @@ class RemoteSessionController(
         return svc.toggleCursorMode()
     }
 
+    fun toggleBoxNavModeFromUi(): Boolean {
+        val svc = RemoteAccessibilityService.instance
+        if (svc == null) {
+            _uiState.update { it.copy(statusMessage = "请先开启「无障碍服务」，才能使用框选导航。") }
+            return false
+        }
+        return svc.toggleBoxNavMode()
+    }
+
     fun toggleHudFromUi(): Boolean {
         val svc = RemoteAccessibilityService.instance
         if (svc == null) {
@@ -1142,7 +1166,9 @@ class RemoteSessionController(
             AndroidKeyAction.OPEN_FILE -> spec.paramLabel.ifBlank { "文件" }
             AndroidKeyAction.OPEN_URL -> "网页"
             AndroidKeyAction.TAP_POINT -> spec.paramLabel.ifBlank { "定点" }
+            AndroidKeyAction.CLICK_UI_ELEMENT -> spec.paramLabel.ifBlank { "点按钮" }
             AndroidKeyAction.HOLD_POINT -> spec.paramLabel.ifBlank { "豆包语音" }
+            AndroidKeyAction.BOX_NAV_TOGGLE -> "框选导航"
             AndroidKeyAction.MACRO -> {
                 val steps = AndroidKeyCatalog.deserializeMacroSteps(spec.param)
                 if (steps.isNotEmpty()) steps.joinToString("+") { it.action.shortLabel } else "动作链"
@@ -1670,6 +1696,12 @@ class RemoteSessionController(
                 val ny = parts.getOrNull(1)?.trim()?.toFloatOrNull() ?: 0.5f
                 svc?.performTapNormalized(nx, ny)
             }
+            AndroidKeyAction.CLICK_UI_ELEMENT -> {
+                svc?.performClickUiElement(spec.param)
+            }
+            AndroidKeyAction.BOX_NAV_TOGGLE -> {
+                svc?.toggleBoxNavMode()
+            }
             AndroidKeyAction.CURSOR_TOGGLE -> {
                 svc?.toggleCursorMode()
             }
@@ -1774,8 +1806,30 @@ class RemoteSessionController(
         }
     }
 
+    private fun startToggleHoldPoint(binding: AndroidKeyBinding, spec: AndroidActionSpec) {
+        val parts = spec.param.split(",")
+        val nx = parts.getOrNull(0)?.trim()?.toFloatOrNull() ?: 0.50f
+        val ny = parts.getOrNull(1)?.trim()?.toFloatOrNull() ?: 0.92f
+        RemoteAccessibilityService.instance?.startHoldPoint(nx, ny)
+        _uiState.update {
+            it.copy(
+                keyReady = true,
+                lastKeyAction = "已锁定按住 ${spec.paramLabel.ifBlank { spec.param }}",
+                lastTriggeredKeyCode = binding.keyCode,
+                lastTriggeredScanCode = binding.scanCode,
+                lastTriggeredTrigger = binding.trigger,
+                lastTriggeredAtMs = System.currentTimeMillis(),
+                statusMessage = "已开始按住屏幕指定位置，再按一次键即可松手…",
+            )
+        }
+    }
+
     private fun fireResolvedSpec(binding: AndroidKeyBinding, slot: AndroidGestureSlot, spec: AndroidActionSpec) {
         if (!spec.isAssigned) return
+        if (spec.action == AndroidKeyAction.HOLD_POINT && spec.sendEnter) {
+            startToggleHoldPoint(binding, spec)
+            return
+        }
         executeSingleActionPrimitive(spec)
         val slotPrefix = if (slot == AndroidGestureSlot.SINGLE) "" else "${slot.label}·"
         val summary = "${slotPrefix}${binding.keyName} → ${spec.summaryText()}"
@@ -1820,27 +1874,23 @@ class RemoteSessionController(
             val svc = RemoteAccessibilityService.instance
             val toggleMode = singleSpec.sendEnter
             if (toggleMode) {
-                if (down) {
-                    if (svc?.isHoldingPoint() == true) {
+                // While holding, any press releases at once and its key-up is swallowed.
+                if (svc?.isHoldingPoint() == true) {
+                    if (down) {
                         svc.stopHoldPoint()
+                        synchronized(gestureLock) { holdReleaseSwallowUp.add(id) }
                         _uiState.update { it.copy(statusMessage = "已松开屏幕按住手势。") }
                     } else {
-                        val parts = singleSpec.param.split(",")
-                        val nx = parts.getOrNull(0)?.trim()?.toFloatOrNull() ?: 0.50f
-                        val ny = parts.getOrNull(1)?.trim()?.toFloatOrNull() ?: 0.92f
-                        svc?.startHoldPoint(nx, ny)
-                        _uiState.update {
-                            it.copy(
-                                keyReady = true,
-                                lastKeyAction = "已锁定按住 ${singleSpec.paramLabel.ifBlank { singleSpec.param }}",
-                                lastTriggeredKeyCode = binding.keyCode,
-                                lastTriggeredScanCode = binding.scanCode,
-                                lastTriggeredTrigger = binding.trigger,
-                                lastTriggeredAtMs = System.currentTimeMillis(),
-                                statusMessage = "已开始按住屏幕指定位置，再按一次键即可松手…",
-                            )
-                        }
+                        synchronized(gestureLock) { holdReleaseSwallowUp.remove(id) }
                     }
+                    return
+                }
+                if (!down && synchronized(gestureLock) { holdReleaseSwallowUp.remove(id) }) return
+                // Without inherited double/long actions start immediately; otherwise fall through to the
+                // normal single/double/long detection and let the SINGLE slot start the hold.
+                if (!doubleSpec.isAssigned && !longSpec.isAssigned) {
+                    if (down) startToggleHoldPoint(binding, singleSpec)
+                    return
                 }
             } else {
                 if (down) {
@@ -1863,8 +1913,8 @@ class RemoteSessionController(
                     svc?.stopHoldPoint()
                     _uiState.update { it.copy(statusMessage = "已松开屏幕按住手势。") }
                 }
+                return
             }
-            return
         }
 
         if (down) {
@@ -1964,6 +2014,9 @@ class RemoteSessionController(
             }
             val nineKc = hidTriggerToNineKeyKeyCode(edge.trigger)
             if (nineKc != 0 && svc != null && svc.handleSyntheticNineKey(nineKc, edge.down)) {
+                continue
+            }
+            if (cursorKc != 0 && svc != null && svc.handleSyntheticBoxNavKey(cursorKc, edge.down)) {
                 continue
             }
             if (cursorKc != 0 && svc != null && svc.handleSyntheticCursorKey(cursorKc, edge.down)) {

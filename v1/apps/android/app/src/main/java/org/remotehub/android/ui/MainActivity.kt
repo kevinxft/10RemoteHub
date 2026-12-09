@@ -49,6 +49,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -91,6 +92,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -100,6 +102,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import org.remotehub.android.core.AppUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.remotehub.android.core.AndroidActionSpec
 import org.remotehub.android.core.AndroidAppLayer
@@ -108,6 +111,7 @@ import org.remotehub.android.core.AndroidKeyAction
 import org.remotehub.android.core.AndroidKeyBinding
 import org.remotehub.android.core.AndroidKeyCatalog
 import org.remotehub.android.core.AndroidRemotePhotoStore
+import org.remotehub.android.core.UiElementSelector
 import org.remotehub.android.core.AndroidRemoteProfile
 import org.remotehub.android.core.AndroidSessionUiState
 import org.remotehub.android.core.BondedBtItem
@@ -237,6 +241,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = RemoteHubColorScheme) {
                 val state by session.uiState.collectAsState()
                 val pickedFile by pickedFileFlow.collectAsState()
+                UpdatePromptHost()
                 RemoteHubApp(
                     state = state,
                     pickedFileResult = pickedFile,
@@ -263,6 +268,51 @@ class MainActivity : ComponentActivity() {
                             startInBrowseMode = crossApp,
                             onConfirm = { nx, ny ->
                                 onPicked(nx, ny)
+                                returnToApp()
+                            },
+                            onCancel = {
+                                onCancel()
+                                if (crossApp) returnToApp()
+                            },
+                        )
+                        if (!jumpPkg.isNullOrBlank()) {
+                            val launched = runCatching {
+                                val launchIntent = packageManager.getLaunchIntentForPackage(jumpPkg.trim())
+                                if (launchIntent != null) {
+                                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                                    svc.startActivity(launchIntent)
+                                    true
+                                } else {
+                                    false
+                                }
+                            }.getOrDefault(false)
+                            if (!launched) {
+                                svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
+                            }
+                        } else if (jumpHome) {
+                            svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
+                        }
+                        true
+                    },
+                    onStartUiElementPicker = { jumpPkg, jumpHome, onPicked, onCancel ->
+                        val svc = RemoteAccessibilityService.instance ?: return@RemoteHubApp false
+                        val crossApp = !jumpPkg.isNullOrBlank() || jumpHome
+                        fun returnToApp() {
+                            runCatching {
+                                val backIntent = Intent(this@MainActivity, MainActivity::class.java).apply {
+                                    addFlags(
+                                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                                    )
+                                }
+                                svc.startActivity(backIntent)
+                            }
+                        }
+                        svc.showUiElementPickerOverlay(
+                            startInBrowseMode = crossApp,
+                            onConfirm = { selector ->
+                                onPicked(selector)
                                 returnToApp()
                             },
                             onCancel = {
@@ -360,6 +410,7 @@ class MainActivity : ComponentActivity() {
                     onToggleRemapping = { session.setRemappingEnabled(it) },
                     onToggleRoot = { session.toggleRootEnhancedMode(it) },
                     onToggleCursorMode = { session.toggleCursorModeFromUi() },
+                    onToggleBoxNavMode = { session.toggleBoxNavModeFromUi() },
                     onSetCursorSpeedLevel = { session.setCursorSpeedLevel(it) },
                     onOpenBluetoothSettings = { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) },
                     onOpenAccessibilitySettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
@@ -515,6 +566,7 @@ private fun RemoteHubApp(
     onConsumePickedFile: () -> Unit,
     onRequestPickFile: () -> Unit,
     onStartScreenPointPicker: (Float, Float, String?, Boolean, (Float, Float) -> Unit, () -> Unit) -> Boolean,
+    onStartUiElementPicker: (String?, Boolean, (UiElementSelector) -> Unit, () -> Unit) -> Boolean,
     onRequestRefreshDevices: () -> Unit,
     onRefreshInstalledApps: () -> Unit,
     onConnectUsbOtg: () -> Unit,
@@ -543,6 +595,7 @@ private fun RemoteHubApp(
     onToggleRemapping: (Boolean) -> Unit,
     onToggleRoot: (Boolean) -> Unit,
     onToggleCursorMode: () -> Boolean,
+    onToggleBoxNavMode: () -> Boolean,
     onSetCursorSpeedLevel: (Int) -> Unit,
     onOpenBluetoothSettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -714,6 +767,13 @@ private fun RemoteHubApp(
                             onToggleCursorMode()
                         }
                     },
+                    onToggleBoxNavMode = {
+                        if (!state.accessibilityEnabled) {
+                            showAccessibilityGuide = true
+                        } else {
+                            onToggleBoxNavMode()
+                        }
+                    },
                     onSetCursorSpeedLevel = onSetCursorSpeedLevel,
                     onOpenAccessibilityGuide = { showAccessibilityGuide = true },
                     onRequestIgnoreBatteryOptimizations = onRequestIgnoreBatteryOptimizations,
@@ -774,8 +834,10 @@ private fun RemoteHubApp(
             onConsumePickedFile = onConsumePickedFile,
             onRequestPickFile = onRequestPickFile,
             onStartScreenPointPicker = onStartScreenPointPicker,
+            onStartUiElementPicker = onStartUiElementPicker,
             onDismiss = {
                 RemoteAccessibilityService.instance?.hidePointPickerOverlay()
+                RemoteAccessibilityService.instance?.hideUiElementPickerOverlay()
                 editingBinding = null
             },
             onSaveGlobal = { updated ->
@@ -1936,8 +1998,12 @@ private fun plainCalloutActionLabel(spec: AndroidActionSpec): String = when (spe
     AndroidKeyAction.SWIPE_RIGHT -> "右滑上一张"
     AndroidKeyAction.DOUBLE_TAP_LIKE -> "双击点赞"
     AndroidKeyAction.TAP_CENTER -> "暂停 / 播放"
+    AndroidKeyAction.CLICK_UI_ELEMENT -> spec.paramLabel.ifBlank {
+        UiElementSelector.fromJsonOrNull(spec.param)?.friendlySummaryLabel() ?: "点界面按钮"
+    }
     AndroidKeyAction.TAP_POINT -> spec.paramLabel.ifBlank { "定点点击" }
     AndroidKeyAction.HOLD_POINT -> spec.paramLabel.ifBlank { "按住指定位置" }
+    AndroidKeyAction.BOX_NAV_TOGGLE -> "开关框选导航"
     AndroidKeyAction.CURSOR_TOGGLE -> "开关虚拟鼠标"
     AndroidKeyAction.BACK -> "返回上一页"
     AndroidKeyAction.HOME -> "回到桌面"
@@ -2926,6 +2992,7 @@ private fun SettingsTab(
     onToggleRemapping: (Boolean) -> Unit,
     onToggleRoot: (Boolean) -> Unit,
     onToggleCursorMode: () -> Unit,
+    onToggleBoxNavMode: () -> Unit,
     onSetCursorSpeedLevel: (Int) -> Unit,
     onOpenAccessibilityGuide: () -> Unit,
     onRequestIgnoreBatteryOptimizations: () -> Unit,
@@ -2957,12 +3024,19 @@ private fun SettingsTab(
             }
         }
 
-        Text("虚拟鼠标（光标模式）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RhTokens.InkSecondary, modifier = Modifier.padding(start = 6.dp))
+        Text("框选导航与虚拟鼠标", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RhTokens.InkSecondary, modifier = Modifier.padding(start = 6.dp))
         GroupedListSurface {
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                SettingToggleRow(
+                    title = "屏幕框选导航（像电视盒子跳格子）",
+                    subtitle = "自动识别当前应用的所有卡片与按钮框 · 方向键跳格（触底自动翻页）· 确定点开 · 返回退出",
+                    checked = state.boxNavModeActive,
+                    onCheckedChange = { onToggleBoxNavMode() },
+                )
+                HorizontalDivider(color = RhTokens.Divider, thickness = 0.75.dp)
                 SettingToggleRow(
                     title = "屏幕虚拟鼠标",
                     subtitle = "方向键移动（长按加速）· 确定键点击 · 返回键退出；可在「按键」页绑到任意键一键开关",
@@ -3078,6 +3152,8 @@ private fun SettingsTab(
                 }
             }
         }
+
+        UpdateSettingsSection()
     }
 }
 
@@ -3383,5 +3459,124 @@ private fun PermissionRow(
             fontWeight = FontWeight.SemiBold,
             color = if (ready) RhTokens.Good else RhTokens.Accent,
         )
+    }
+}
+
+/** 设置页底部「关于与更新」：显示当前版本，手动检查、下载、校验并安装新版。 */
+@Composable
+private fun UpdateSettingsSection() {
+    val ctx = LocalContext.current
+    val st by AppUpdater.state.collectAsState()
+    val current = remember { AppUpdater.currentVersion(ctx) }
+    Text("关于与更新", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RhTokens.InkSecondary, modifier = Modifier.padding(start = 6.dp))
+    GroupedListSurface {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("当前版本 $current", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = RhTokens.InkPrimary)
+            val (line, color) = when (val s = st) {
+                AppUpdater.State.Idle -> "打开软件时会自动检查，有新版会提醒" to RhTokens.InkSecondary
+                AppUpdater.State.Checking -> "正在检查…" to RhTokens.InkSecondary
+                is AppUpdater.State.UpToDate -> "已是最新版本" to RhTokens.Good
+                is AppUpdater.State.Available -> "发现新版本 ${s.info.version}" to RhTokens.Accent
+                is AppUpdater.State.Downloading -> "正在下载 ${s.info.version}… ${s.percent}%" to RhTokens.Accent
+                is AppUpdater.State.ReadyToInstall -> "${s.info.version} 已下载并通过校验，点安装" to RhTokens.Good
+                is AppUpdater.State.Failed -> s.message to RhTokens.Danger
+            }
+            Text(line, fontSize = 13.sp, color = color, lineHeight = 18.sp)
+            when (val s = st) {
+                is AppUpdater.State.Available -> Button(onClick = { AppUpdater.startDownload(ctx, s.info) }) {
+                    Text("下载并安装")
+                }
+                is AppUpdater.State.ReadyToInstall -> Button(onClick = { AppUpdater.install(ctx, s.apk) }) {
+                    Text("安装")
+                }
+                is AppUpdater.State.Downloading, AppUpdater.State.Checking -> Unit
+                else -> OutlinedButton(onClick = { AppUpdater.startCheck(ctx) }) {
+                    Text("检查更新")
+                }
+            }
+            Text(
+                "安装前会核对发布者签名和安装包校验值；第一次更新时系统会要求允许本软件「安装未知应用」。",
+                fontSize = 12.sp,
+                color = RhTokens.InkSecondary,
+                lineHeight = 16.sp,
+            )
+        }
+    }
+}
+
+/**
+ * 打开软件时后台检查一次（每 12 小时最多一次），发现新版弹一次提醒。点「立即更新」后显示下载进度，
+ * 下载并校验完直接拉起系统安装；需要先允许「安装未知应用」时，回到软件仍留着「安装」弹窗。
+ */
+@Composable
+private fun UpdatePromptHost() {
+    val ctx = LocalContext.current
+    val st by AppUpdater.state.collectAsState()
+    var following by remember { mutableStateOf(false) }
+    var installed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { AppUpdater.maybeAutoCheck(ctx.applicationContext) }
+    LaunchedEffect(st) {
+        val s = st
+        if (following && !installed && s is AppUpdater.State.ReadyToInstall) {
+            installed = AppUpdater.install(ctx, s.apk)
+            if (installed) following = false
+        }
+    }
+    when (val s = st) {
+        is AppUpdater.State.Available -> if (s.prompt) {
+            AlertDialog(
+                onDismissRequest = { AppUpdater.dismissPrompt(skipVersion = false, ctx = ctx) },
+                title = { Text("发现新版本 ${s.info.version}") },
+                text = { Text("当前是 ${AppUpdater.currentVersion(ctx)}。更新会下载新安装包，核对签名后交给系统安装，原有设置保留。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        AppUpdater.dismissPrompt(skipVersion = false, ctx = ctx)
+                        following = true
+                        installed = false
+                        AppUpdater.startDownload(ctx, s.info)
+                    }) { Text("立即更新") }
+                },
+                dismissButton = {
+                    Row {
+                        TextButton(onClick = { AppUpdater.dismissPrompt(skipVersion = true, ctx = ctx) }) { Text("跳过此版本") }
+                        TextButton(onClick = { AppUpdater.dismissPrompt(skipVersion = false, ctx = ctx) }) { Text("以后再说") }
+                    }
+                },
+            )
+        }
+        is AppUpdater.State.Downloading -> if (following) {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("正在下载 ${s.info.version}") },
+                text = { Text("已下载 ${s.percent}%，完成后会自动核对签名并打开系统安装。") },
+                confirmButton = { TextButton(onClick = { following = false }) { Text("后台下载") } },
+            )
+        }
+        is AppUpdater.State.ReadyToInstall -> if (following) {
+            AlertDialog(
+                onDismissRequest = { following = false },
+                title = { Text("新版本已下载") },
+                text = { Text("${s.info.version} 已通过签名校验。系统要求先允许本软件「安装未知应用」，允许后回来点安装。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        installed = AppUpdater.install(ctx, s.apk)
+                        if (installed) following = false
+                    }) { Text("安装") }
+                },
+                dismissButton = { TextButton(onClick = { following = false }) { Text("稍后") } },
+            )
+        }
+        is AppUpdater.State.Failed -> if (following) {
+            AlertDialog(
+                onDismissRequest = { following = false },
+                title = { Text("更新没有完成") },
+                text = { Text("${s.message}。可以稍后在「设置 → 关于与更新」里重试。") },
+                confirmButton = { TextButton(onClick = { following = false }) { Text("知道了") } },
+            )
+        }
+        else -> Unit
     }
 }

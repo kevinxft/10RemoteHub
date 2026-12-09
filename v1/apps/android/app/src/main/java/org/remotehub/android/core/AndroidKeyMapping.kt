@@ -28,8 +28,10 @@ enum class AndroidKeyAction(val id: String, val label: String, val shortLabel: S
     SWIPE_RIGHT("swipe_right", "向右滑屏（上一张）", "右滑", "刷屏与触控"),
     DOUBLE_TAP_LIKE("double_tap_like", "双击屏幕中心（点赞）", "点赞", "刷屏与触控"),
     TAP_CENTER("tap_center", "单击屏幕中心（播停）", "点屏", "刷屏与触控"),
+    CLICK_UI_ELEMENT("click_ui_element", "点击界面按钮（自动认控件）", "点按钮", "刷屏与触控"),
     TAP_POINT("tap_point", "点击屏幕指定位置", "定点", "刷屏与触控"),
     HOLD_POINT("hold_point", "按住屏幕指定位置（如豆包语音）", "按住", "刷屏与触控"),
+    BOX_NAV_TOGGLE("box_nav_toggle", "开关框选导航（方向键跳格子）", "框选", "刷屏与触控"),
     CURSOR_TOGGLE("cursor_toggle", "开关虚拟鼠标（光标模式）", "鼠标", "刷屏与触控"),
 
     // 系统控制 (Android Accessibility GLOBAL_ACTION_*)
@@ -97,8 +99,12 @@ data class AndroidActionSpec(
         AndroidKeyAction.OPEN_FILE -> "打开 ${paramLabel.ifBlank { "文件" }}"
         AndroidKeyAction.OPEN_URL -> "网页 ${paramLabel.ifBlank { param.take(20) }}"
         AndroidKeyAction.TYPE_TEXT -> "输入「${param.take(12)}」${if (sendEnter) "+回车" else ""}"
+        AndroidKeyAction.CLICK_UI_ELEMENT -> paramLabel.ifBlank {
+            UiElementSelector.fromJsonOrNull(param)?.friendlySummaryLabel() ?: "点击界面按钮"
+        }
         AndroidKeyAction.TAP_POINT -> "点击屏幕 (${param.ifBlank { "0.50,0.50" }})"
         AndroidKeyAction.HOLD_POINT -> "按住 ${paramLabel.ifBlank { param.ifBlank { "0.50,0.93" } }}"
+        AndroidKeyAction.BOX_NAV_TOGGLE -> "开关框选导航"
         AndroidKeyAction.CURSOR_TOGGLE -> "开关虚拟鼠标"
         AndroidKeyAction.HUD_TOGGLE -> "开关按键速查浮层"
         AndroidKeyAction.NINE_KEY_TOGGLE -> "开关九键输入法"

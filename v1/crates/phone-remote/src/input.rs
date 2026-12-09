@@ -63,6 +63,10 @@ pub trait Platform: Send + Sync {
     fn scroll(&self, dx: i32, dy: i32) -> Result<(), String>;
     fn clipboard_get(&self) -> Result<String, String>;
     fn clipboard_set(&self, text: &str) -> Result<(), String>;
+    /// 用宿主自己的打字实现输入整段文字；返回 None 表示没有，退回「写剪贴板 + 粘贴组合键」。
+    fn type_text(&self, _text: &str) -> Option<Result<(), String>> {
+        None
+    }
     fn lock_screen(&self) -> Result<(), String>;
     /// 打开程序、文件或文件夹（已经过白名单解析的本机路径/名称）。
     fn open(&self, target: &str) -> Result<(), String>;
@@ -392,6 +396,9 @@ impl<P: Platform + ?Sized> InputController<P> {
     pub fn text(&mut self, text: &str) -> Result<(), String> {
         if text.is_empty() {
             return Ok(());
+        }
+        if let Some(r) = self.platform.type_text(text) {
+            return r;
         }
         self.platform.clipboard_set(text)?;
         let paste = if self.is_macos() { "cmd" } else { "ctrl" };

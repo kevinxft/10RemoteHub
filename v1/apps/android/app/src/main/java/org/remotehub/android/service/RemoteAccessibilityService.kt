@@ -9,9 +9,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -38,9 +40,13 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import org.remotehub.android.core.AndroidUiElementEngine
+import org.remotehub.android.core.NavDirection
 import org.remotehub.android.core.NineKeyComposition
 import org.remotehub.android.core.NineKeyDictionary
 import org.remotehub.android.core.NineKeyMode
+import org.remotehub.android.core.UiBoxCandidate
+import org.remotehub.android.core.UiElementSelector
 import java.io.File
 
 /**
@@ -54,6 +60,9 @@ import java.io.File
 class RemoteAccessibilityService : AccessibilityService() {
 
     companion object {
+        /** Length of each continuable segment while holding a point; bounds the release latency. */
+        private const val HOLD_SEGMENT_MS = 200L
+
         data class HudRow(
             val keyName: String,
             val summary: String,
@@ -166,6 +175,13 @@ class RemoteAccessibilityService : AccessibilityService() {
 
         @Volatile
         var onCursorModeChanged: ((active: Boolean) -> Unit)? = null
+
+        @Volatile
+        var boxNavModeActive: Boolean = false
+            private set
+
+        @Volatile
+        var onBoxNavModeChanged: ((active: Boolean) -> Unit)? = null
 
         @Volatile
         var nineKeyActive: Boolean = false
@@ -330,6 +346,18 @@ class RemoteAccessibilityService : AccessibilityService() {
     private var cursorMoveStartMs: Long = 0L
     private var cursorClickPulseUntilMs: Long = 0L
     private var cursorTickerRunning: Boolean = false
+
+    // Universal Box-Navigation (TV-style spatial focus frame) & UI Element Picker state
+    private val boxNavLock = Any()
+    private val boxNavConsumedDownKeys = HashSet<Int>()
+    private var boxNavOverlayView: View? = null
+    private var boxNavHintView: TextView? = null
+    private var boxNavCurrentBox: UiBoxCandidate? = null
+    private var boxNavClickPulseUntilMs: Long = 0L
+    private var boxNavLastContentRefreshMs: Long = 0L
+    private var uiElementPickerCanvasView: View? = null
+    private var uiElementPickerBarView: View? = null
+    private var targetFlashOverlayView: View? = null
 
     // Floating Key Cheat-Sheet HUD Overlay state
     private val hudLock = Any()
@@ -904,8 +932,9 @@ class RemoteAccessibilityService : AccessibilityService() {
 
     fun setCursorMode(enabled: Boolean) {
         if (cursorModeActive == enabled) return
-        if (enabled && nineKeyActive) {
-            setNineKeyMode(false)
+        if (enabled) {
+            if (nineKeyActive) setNineKeyMode(false)
+            if (boxNavModeActive) setBoxNavMode(false)
         }
         cursorModeActive = enabled
         Log.d("10RemoteHub", "setCursorMode enabled=$enabled")
@@ -1007,7 +1036,7 @@ class RemoteAccessibilityService : AccessibilityService() {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             flags,
             PixelFormat.TRANSLUCENT,
-        ).apply {
+        ).enableFullScreenCutoutLayout().apply {
             gravity = Gravity.TOP or Gravity.START
             x = (cursorX - tipOffset).toInt()
             y = (cursorY - tipOffset).toInt()
@@ -1167,6 +1196,7 @@ class RemoteAccessibilityService : AccessibilityService() {
         if (nineKeyActive == enabled) return
         if (enabled) {
             if (cursorModeActive) setCursorMode(false)
+            if (boxNavModeActive) setBoxNavMode(false)
             if (hudVisible) hideHudOverlay()
             NineKeyDictionary.preloadAsync(applicationContext)
         }
@@ -1934,7 +1964,7 @@ class RemoteAccessibilityService : AccessibilityService() {
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT,
-            ).apply {
+            ).enableFullScreenCutoutLayout().apply {
                 gravity = Gravity.TOP or Gravity.START
                 this.x = (x - sz / 2f).toInt()
                 this.y = (y - sz / 2f).toInt()
@@ -1966,6 +1996,14 @@ class RemoteAccessibilityService : AccessibilityService() {
         }
         val dm = resources.displayMetrics
         return dm.widthPixels.coerceAtLeast(1) to dm.heightPixels.coerceAtLeast(1)
+    }
+
+    private fun WindowManager.LayoutParams.enableFullScreenCutoutLayout(): WindowManager.LayoutParams = apply {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
     }
 
     private fun dpToPx(dp: Float): Int =
@@ -2044,7 +2082,7 @@ class RemoteAccessibilityService : AccessibilityService() {
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     baseFlags,
                     PixelFormat.TRANSLUCENT,
-                ).apply {
+                ).enableFullScreenCutoutLayout().apply {
                     gravity = Gravity.TOP or Gravity.START
                     x = (pickerCenterX - targetSize / 2f).toInt()
                     y = (pickerCenterY - targetSize / 2f).toInt()
@@ -2189,12 +2227,17 @@ class RemoteAccessibilityService : AccessibilityService() {
                 }
 
                 override fun onDraw(canvas: Canvas) {
+                    val winLoc = IntArray(2)
+                    getLocationOnScreen(winLoc)
+                    val ox = winLoc[0].toFloat()
+                    val oy = winLoc[1].toFloat()
+
                     canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), tintPaint)
                     val inset = dpToPx(2f).toFloat()
                     canvas.drawRect(inset, inset, width - inset, height - inset, framePaint)
 
-                    val cx = pickerCenterX
-                    val cy = pickerCenterY
+                    val cx = pickerCenterX - ox
+                    val cy = pickerCenterY - oy
                     val r = dpToPx(26f).toFloat()
 
                     // Subtle full-screen crosshair guide lines
@@ -2210,8 +2253,8 @@ class RemoteAccessibilityService : AccessibilityService() {
                     canvas.drawCircle(cx, cy, dpToPx(5.5f).toFloat(), outerHaloPaint)
                     canvas.drawCircle(cx, cy, dpToPx(4f).toFloat(), centerDotPaint)
 
-                    val nx = (cx / screenW.toFloat()).coerceIn(0.01f, 0.99f)
-                    val ny = (cy / screenH.toFloat()).coerceIn(0.01f, 0.99f)
+                    val nx = (pickerCenterX / screenW.toFloat()).coerceIn(0.01f, 0.99f)
+                    val ny = (pickerCenterY / screenH.toFloat()).coerceIn(0.01f, 0.99f)
                     val label = if (hasTappedOnce) {
                         "已对准 (${String.format("%.2f, %.2f", nx, ny)}) · 点顶部「确定」"
                     } else {
@@ -2235,7 +2278,7 @@ class RemoteAccessibilityService : AccessibilityService() {
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 baseFlags,
                 PixelFormat.TRANSLUCENT,
-            ).apply {
+            ).enableFullScreenCutoutLayout().apply {
                 gravity = Gravity.TOP or Gravity.START
             }
 
@@ -2440,8 +2483,11 @@ class RemoteAccessibilityService : AccessibilityService() {
         setNineKeyMode(false)
         suppressSystemSoftKeyboard(false)
         setCursorMode(false)
+        setBoxNavMode(false)
         hideHudOverlayInternal()
         hidePointPickerOverlayInternal()
+        hideUiElementPickerOverlayInternal()
+        hideTargetFlashOverlayInternal()
         hideTouchFeedbackDotInternal()
         RemoteKeepAliveService.stop(applicationContext)
         clearAcceptedKeys()
@@ -2465,12 +2511,32 @@ class RemoteAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val type = event?.eventType ?: return
+        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            if (boxNavModeActive) {
+                val now = SystemClock.uptimeMillis()
+                if (now - boxNavLastContentRefreshMs >= 260L) {
+                    boxNavLastContentRefreshMs = now
+                    mainHandler.postDelayed({ if (boxNavModeActive) refreshBoxNavFocusInternal(keepCurrentRegion = true) }, 90L)
+                }
+            }
+            return
+        }
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString()?.trim().orEmpty()
-        if (pkg.isEmpty() || pkg == currentForegroundPackage) return
-        // Ignore transient system UI overlays / input methods / screenshot popups so App Layers stay rock-solid
-        if (isTransientOverlayPackage(pkg)) return
+        if (pkg.isEmpty() || isTransientOverlayPackage(pkg)) return
+        if (pkg == currentForegroundPackage) {
+            // Same-app sub-window / dialog opened or closed (e.g. comment drawer, popup): re-anchor gently after transition settles
+            if (boxNavModeActive) {
+                mainHandler.postDelayed({ if (boxNavModeActive) refreshBoxNavFocusInternal(keepCurrentRegion = true) }, 380L)
+            }
+            return
+        }
         currentForegroundPackage = pkg
+        if (boxNavModeActive) {
+            mainHandler.postDelayed({ if (boxNavModeActive) refreshBoxNavFocusInternal(keepCurrentRegion = false) }, 320L)
+            mainHandler.postDelayed({ if (boxNavModeActive) refreshBoxNavFocusInternal(keepCurrentRegion = true) }, 620L)
+        }
         onForegroundPackageChanged?.invoke(pkg)
     }
 
@@ -2577,6 +2643,10 @@ class RemoteAccessibilityService : AccessibilityService() {
         if (external && handleNineKeyKeyEvent(event)) {
             return true
         }
+        // When Universal Box-Navigation mode is active, handle D-pad/OK/Back spatial focus jumps!
+        if (external && handleBoxNavKeyEvent(event)) {
+            return true
+        }
         // When Virtual Mouse / Cursor Mode is active (or finishing a swallowed UP), handle D-pad/OK/Back first;
         // other keys (like Doubao HOLD_POINT or the CURSOR_TOGGLE key) still fall through cleanly!
         if (external && handleCursorModeKeyEvent(event)) {
@@ -2660,9 +2730,11 @@ class RemoteAccessibilityService : AccessibilityService() {
         }
         // NOTE: Do NOT add a new WindowManager overlay while dispatching a continuable stroke;
         // Android immediately cancels active dispatchGesture strokes when a new window appears!
-        val path = Path().apply { moveTo(x, y) }
-        val initialStroke = GestureDescription.StrokeDescription(path, 0L, 450L, true)
-        dispatchContinuableHold(sessionId, x, y, initialStroke)
+        // A zero-length continuable stroke (moveTo only) is cancelled ~10 ms after ACTION_DOWN on
+        // Android 16 / HyperOS without delivering ACTION_UP, leaving Doubao's "松手结束" stuck. Wobbling
+        // 1 px between two points keeps the stroke alive and lets stopHoldPoint end it with a real UP.
+        val initialStroke = GestureDescription.StrokeDescription(holdWobblePath(x, y, toRight = true), 0L, HOLD_SEGMENT_MS, true)
+        dispatchContinuableHold(sessionId, x, y, initialStroke, atRight = true)
     }
 
     fun stopHoldPoint() {
@@ -2673,17 +2745,29 @@ class RemoteAccessibilityService : AccessibilityService() {
         hideTouchFeedbackDot()
     }
 
+    private fun holdWobblePath(x: Float, y: Float, toRight: Boolean): Path = Path().apply {
+        if (toRight) {
+            moveTo(x, y)
+            lineTo(x + 1f, y)
+        } else {
+            moveTo(x + 1f, y)
+            lineTo(x, y)
+        }
+    }
+
     private fun dispatchContinuableHold(
         sessionId: Long,
         x: Float,
         y: Float,
         stroke: GestureDescription.StrokeDescription,
+        atRight: Boolean,
     ) {
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         val ok = dispatchGesture(
             gesture,
             object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
+                    if (!stroke.willContinue()) return
                     val shouldContinue: Boolean
                     synchronized(holdLock) {
                         val withinCap = (System.currentTimeMillis() - holdStartedAtMs) < 60_000L
@@ -2692,14 +2776,14 @@ class RemoteAccessibilityService : AccessibilityService() {
                             holdActive = false
                         }
                     }
-                    val nextPath = Path().apply { moveTo(x, y) }
+                    val nextPath = holdWobblePath(x, y, toRight = !atRight)
                     if (shouldContinue) {
-                        val nextStroke = stroke.continueStroke(nextPath, 0L, 300L, true)
-                        dispatchContinuableHold(sessionId, x, y, nextStroke)
+                        val nextStroke = stroke.continueStroke(nextPath, 0L, HOLD_SEGMENT_MS, true)
+                        dispatchContinuableHold(sessionId, x, y, nextStroke, !atRight)
                     } else if (sessionId == holdSessionId) {
                         hideTouchFeedbackDot()
                         val endStroke = stroke.continueStroke(nextPath, 0L, 40L, false)
-                        dispatchGesture(GestureDescription.Builder().addStroke(endStroke).build(), null, null)
+                        dispatchContinuableHold(sessionId, x, y, endStroke, !atRight)
                     }
                 }
 
@@ -2746,5 +2830,1004 @@ class RemoteAccessibilityService : AccessibilityService() {
         val nodes = root.findAccessibilityNodeInfosByText(label)
         val target = nodes.firstOrNull { it.isClickable } ?: nodes.firstOrNull() ?: return false
         return target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    // ── Universal Android Accessibility UI-Box Extraction, Box-Nav Mode & Dynamic Element Picker ──
+
+    private fun extractSubtreeTextSummary(node: AccessibilityNodeInfo, maxDepth: Int = 3): String {
+        val ownDesc = node.contentDescription?.toString()?.trim().orEmpty()
+        if (ownDesc.isNotBlank() && AndroidUiElementEngine.extractSemanticLabel(ownDesc).isNotBlank()) {
+            return ownDesc.take(64)
+        }
+        val pieces = ArrayList<String>(4)
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || pieces.size >= 4) return
+            val desc = n.contentDescription?.toString()?.trim().orEmpty()
+            val txt = n.text?.toString()?.trim().orEmpty()
+            val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                n.hintText?.toString()?.trim().orEmpty()
+            } else ""
+            val candidate = desc.ifBlank { txt.ifBlank { hint } }
+            if (candidate.isNotBlank() && pieces.none { it.contains(candidate, ignoreCase = true) }) {
+                pieces.add(candidate)
+            }
+            if (depth >= maxDepth) return
+            val count = n.childCount.coerceAtMost(10)
+            for (i in 0 until count) {
+                walk(runCatching { n.getChild(i) }.getOrNull(), depth + 1)
+                if (pieces.size >= 4) break
+            }
+        }
+        walk(node, 0)
+        return pieces.joinToString(" ").take(64)
+    }
+
+    private fun extractFirstViewId(node: AccessibilityNodeInfo, maxDepth: Int = 2): String {
+        val own = runCatching { node.viewIdResourceName?.trim().orEmpty() }.getOrDefault("")
+        if (own.isNotBlank()) return own
+        if (maxDepth <= 0) return ""
+        val count = node.childCount.coerceAtMost(6)
+        for (i in 0 until count) {
+            val ch = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            val sub = extractFirstViewId(ch, maxDepth - 1)
+            if (sub.isNotBlank()) return sub
+        }
+        return ""
+    }
+
+    private fun hasClickableDescendant(node: AccessibilityNodeInfo, maxDepth: Int = 2): Boolean {
+        if (maxDepth <= 0) return false
+        val count = node.childCount.coerceAtMost(8)
+        for (i in 0 until count) {
+            val ch = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            if (!ch.isVisibleToUser) continue
+            val directClick = ch.isClickable ||
+                ch.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
+            if (directClick || hasClickableDescendant(ch, maxDepth - 1)) return true
+        }
+        return false
+    }
+
+    private fun collectInteractiveWindowRoots(screenH: Int): List<AccessibilityNodeInfo> {
+        val roots = ArrayList<AccessibilityNodeInfo>(4)
+        val selfPkg = applicationContext.packageName
+        runCatching {
+            val winList = windows
+            if (!winList.isNullOrEmpty()) {
+                for (win in winList) {
+                    if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION &&
+                        win.type != AccessibilityWindowInfo.TYPE_SYSTEM &&
+                        win.type != AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER
+                    ) {
+                        continue
+                    }
+                    val r = win.root ?: continue
+                    val pkg = r.packageName?.toString()?.trim().orEmpty()
+                    if (pkg == selfPkg) continue
+                    // Skip thin top status-bar / bottom gesture-bar systemui strips unless notification shade is open
+                    if (pkg == "com.android.systemui") {
+                        val wb = Rect()
+                        win.getBoundsInScreen(wb)
+                        if (wb.height() < screenH * 0.35f) continue
+                    }
+                    roots.add(r)
+                }
+            }
+        }
+        if (roots.isEmpty()) {
+            runCatching { rootInActiveWindow }
+                .getOrNull()
+                ?.takeIf { it.packageName?.toString() != selfPkg }
+                ?.let { roots.add(it) }
+        }
+        return roots
+    }
+
+    /**
+     * Walks all interactive Android windows via the universal `AccessibilityWindowInfo` /
+     * `AccessibilityNodeInfo` protocol (zero app-specific rules) and returns de-duplicated
+     * on-screen interactive boxes sorted top-to-bottom, left-to-right.
+     */
+    fun collectLiveInteractiveBoxes(): List<UiBoxCandidate> {
+        val (screenW, screenH) = getFullScreenSize()
+        val roots = collectInteractiveWindowRoots(screenH)
+        if (roots.isEmpty()) return emptyList()
+
+        val raw = ArrayList<UiBoxCandidate>(80)
+        var nextId = 1
+        var visited = 0
+        val maxVisited = 1100
+        val minItemW = dpToPx(44f)
+        val minItemH = dpToPx(34f)
+
+        fun traverse(
+            node: AccessibilityNodeInfo?,
+            depth: Int,
+            parentIsList: Boolean,
+            insideScrollable: Boolean,
+        ) {
+            if (node == null || visited >= maxVisited || depth > 36) return
+            visited += 1
+            if (!node.isVisibleToUser) return
+
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            // Prune completely off-screen containers/ViewPager pages immediately (saves hundreds of Binder IPCs!)
+            if (rect.right <= 2 || rect.bottom <= 2 || rect.left >= screenW - 2 || rect.top >= screenH - 2) {
+                return
+            }
+
+            val cls = node.className?.toString().orEmpty()
+            val isListContainer = node.isScrollable ||
+                cls.contains("RecyclerView", ignoreCase = true) ||
+                cls.contains("ListView", ignoreCase = true) ||
+                cls.contains("GridView", ignoreCase = true) ||
+                cls.contains("ScrollView", ignoreCase = true)
+
+            val explicitClickable = node.isEnabled && (
+                node.isClickable ||
+                    node.isCheckable ||
+                    node.isEditable ||
+                    node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
+                )
+
+            val clLeft = rect.left.coerceIn(0, screenW)
+            val clTop = rect.top.coerceIn(0, screenH)
+            val clRight = rect.right.coerceIn(0, screenW)
+            val clBottom = rect.bottom.coerceIn(0, screenH)
+            val w = clRight - clLeft
+            val h = clBottom - clTop
+
+            // Support AdapterView / RecyclerView item cards where OnItemClickListener sits on the list parent
+            val implicitListCard = !explicitClickable &&
+                parentIsList &&
+                node.isEnabled &&
+                w >= minItemW &&
+                h >= minItemH &&
+                !hasClickableDescendant(node, maxDepth = 2)
+
+            // Skip wide cards inside scrollable lists that are >85% clipped off the bottom/top edge behind fixed bars
+            val isClippedScrollSliver = insideScrollable &&
+                w > screenW * 36 / 100 &&
+                h < dpToPx(86f) &&
+                (clBottom >= screenH - dpToPx(96f) || clTop <= dpToPx(88f))
+
+            if ((explicitClickable || implicitListCard) &&
+                !isClippedScrollSliver &&
+                w >= dpToPx(16f) &&
+                h >= dpToPx(16f)
+            ) {
+                val rawLabel = extractSubtreeTextSummary(node, maxDepth = 3)
+                val sem = AndroidUiElementEngine.extractSemanticLabel(rawLabel)
+                val vid = extractFirstViewId(node, maxDepth = 2)
+                val pkg = node.packageName?.toString().orEmpty()
+                raw.add(
+                    UiBoxCandidate(
+                        id = nextId++,
+                        packageName = pkg,
+                        viewId = vid,
+                        className = cls,
+                        rawLabel = rawLabel,
+                        semanticLabel = sem,
+                        left = clLeft,
+                        top = clTop,
+                        right = clRight,
+                        bottom = clBottom,
+                        clickable = true,
+                        scrollable = node.isScrollable,
+                        insideScrollable = insideScrollable,
+                    )
+                )
+                // Once a self-contained button/card (< 55% width & < 36% height) is captured, skip recursing into its decorative children
+                if (!isListContainer && w <= screenW * 55 / 100 && h <= screenH * 36 / 100) {
+                    return
+                }
+            }
+
+            val nextInsideScrollable = insideScrollable || isListContainer
+            val count = node.childCount.coerceAtMost(96)
+            for (i in 0 until count) {
+                if (visited >= maxVisited) break
+                val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                traverse(child, depth + 1, isListContainer, nextInsideScrollable)
+            }
+        }
+
+        for (r in roots) {
+            traverse(r, 0, parentIsList = false, insideScrollable = false)
+        }
+        return AndroidUiElementEngine.deduplicateInteractiveBoxes(
+            rawBoxes = raw,
+            screenW = screenW,
+            screenH = screenH,
+            minSizePx = dpToPx(18f),
+        )
+    }
+
+    fun toggleBoxNavMode(): Boolean {
+        val next = !boxNavModeActive
+        setBoxNavMode(next)
+        return next
+    }
+
+    fun setBoxNavMode(enabled: Boolean) {
+        if (boxNavModeActive == enabled) return
+        if (enabled) {
+            if (cursorModeActive) setCursorMode(false)
+            if (nineKeyActive) setNineKeyMode(false)
+            if (hudVisible) hideHudOverlay()
+        }
+        boxNavModeActive = enabled
+        Log.d("10RemoteHub", "setBoxNavMode enabled=$enabled")
+        if (enabled) {
+            mainHandler.post { showBoxNavOverlayInternal() }
+        } else {
+            synchronized(boxNavLock) {
+                boxNavConsumedDownKeys.clear()
+                boxNavCurrentBox = null
+            }
+            mainHandler.post { hideBoxNavOverlayInternal() }
+        }
+        onBoxNavModeChanged?.invoke(enabled)
+    }
+
+    private fun showBoxNavOverlayInternal() {
+        hideBoxNavOverlayInternal()
+        val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        val (screenW, screenH) = getFullScreenSize()
+        val boxes = collectLiveInteractiveBoxes()
+        val initial = AndroidUiElementEngine.pickInitialFocusBox(boxes, screenW, screenH)
+        synchronized(boxNavLock) {
+            boxNavCurrentBox = initial
+        }
+
+        val frameView = object : View(this) {
+            private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(230, 255, 255, 255)
+                style = Paint.Style.STROKE
+                strokeWidth = dpToPx(4.8f).toFloat()
+            }
+            private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(10, 132, 255)
+                style = Paint.Style.STROKE
+                strokeWidth = dpToPx(2.8f).toFloat()
+            }
+            private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(34, 10, 132, 255)
+                style = Paint.Style.FILL
+            }
+            private val pulsePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(180, 16, 185, 129)
+                style = Paint.Style.STROKE
+                strokeWidth = dpToPx(3.6f).toFloat()
+            }
+
+            override fun onDraw(canvas: Canvas) {
+                val box = synchronized(boxNavLock) { boxNavCurrentBox } ?: return
+                val winLoc = IntArray(2)
+                getLocationOnScreen(winLoc)
+                val ox = winLoc[0].toFloat()
+                val oy = winLoc[1].toFloat()
+                val pad = dpToPx(2f).toFloat()
+                val rf = RectF(
+                    (box.left - ox - pad).coerceAtLeast(2f),
+                    (box.top - oy - pad).coerceAtLeast(2f),
+                    (box.right - ox + pad).coerceAtMost(width - 2f),
+                    (box.bottom - oy + pad).coerceAtMost(height - 2f),
+                )
+                val r = dpToPx(10f).toFloat()
+                canvas.drawRoundRect(rf, r, r, fillPaint)
+                canvas.drawRoundRect(rf, r, r, haloPaint)
+                canvas.drawRoundRect(rf, r, r, borderPaint)
+
+                val now = SystemClock.uptimeMillis()
+                if (now < boxNavClickPulseUntilMs) {
+                    val prog = 1f - ((boxNavClickPulseUntilMs - now).toFloat() / 220f).coerceIn(0f, 1f)
+                    val grow = dpToPx(8f) * prog
+                    pulsePaint.alpha = ((1f - prog) * 220f).toInt().coerceIn(0, 220)
+                    val pf = RectF(rf.left - grow, rf.top - grow, rf.right + grow, rf.bottom + grow)
+                    canvas.drawRoundRect(pf, r + grow * 0.5f, r + grow * 0.5f, pulsePaint)
+                    postInvalidateOnAnimation()
+                }
+            }
+        }
+
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+
+        val fullParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            flags,
+            PixelFormat.TRANSLUCENT,
+        ).enableFullScreenCutoutLayout().apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+
+        val hintPill = TextView(this).apply {
+            text = formatBoxNavHintText(initial, boxes.size)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(dpToPx(12f), dpToPx(5f), dpToPx(12f), dpToPx(5f))
+            background = GradientDrawable().apply {
+                cornerRadius = dpToPx(99f).toFloat()
+                setColor(Color.argb(215, 15, 23, 42))
+                setStroke(dpToPx(1f), Color.argb(120, 10, 132, 255))
+            }
+        }
+        val hintParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            flags,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dpToPx(44f)
+        }
+
+        runCatching {
+            wm.addView(frameView, fullParams)
+            wm.addView(hintPill, hintParams)
+            boxNavOverlayView = frameView
+            boxNavHintView = hintPill
+        }
+    }
+
+    private fun formatBoxNavHintText(box: UiBoxCandidate?, totalCount: Int): String {
+        if (box == null || totalCount == 0) {
+            return "框选模式 · 当前页未声明控件框 · 按返回退出"
+        }
+        return "框选：${box.displayTitle()} · 方向键跳格 · 确定点 · 返回退出"
+    }
+
+    private fun hideBoxNavOverlayInternal() {
+        val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        boxNavOverlayView?.let { v -> runCatching { wm?.removeViewImmediate(v) } }
+        boxNavHintView?.let { v -> runCatching { wm?.removeViewImmediate(v) } }
+        boxNavOverlayView = null
+        boxNavHintView = null
+    }
+
+    private fun refreshBoxNavFocusInternal(keepCurrentRegion: Boolean) {
+        if (!boxNavModeActive) return
+        val (screenW, screenH) = getFullScreenSize()
+        val live = collectLiveInteractiveBoxes()
+        val prev = synchronized(boxNavLock) { boxNavCurrentBox }
+        if (keepCurrentRegion && live.isEmpty() && prev != null) {
+            // Never wipe out active user focus on a transient empty accessibility snapshot during video/danmaku frames!
+            return
+        }
+        val next = if (keepCurrentRegion && prev != null && live.isNotEmpty()) {
+            // 1) If the currently focused control is still sitting in place, lock onto its exact settled bounds
+            live.firstOrNull { AndroidUiElementEngine.intersectionOverUnion(prev, it) > 0.65f }
+                // 2) Otherwise track it by semantic/viewId identity or nearest spatial neighbor
+                ?: AndroidUiElementEngine.findBestMatchingUiElement(
+                    UiElementSelector.fromCandidate(prev, screenW, screenH),
+                    live,
+                    screenW,
+                    screenH,
+                    minScore = 44f,
+                )
+                ?: AndroidUiElementEngine.pickInitialFocusBox(live, screenW, screenH, prev.centerX to prev.centerY)
+        } else {
+            AndroidUiElementEngine.pickInitialFocusBox(live, screenW, screenH)
+        }
+        synchronized(boxNavLock) {
+            boxNavCurrentBox = next
+        }
+        boxNavHintView?.text = formatBoxNavHintText(next, live.size)
+        boxNavOverlayView?.invalidate()
+    }
+
+    fun handleSyntheticBoxNavKey(keyCode: Int, down: Boolean): Boolean {
+        if (!boxNavModeActive && !down) {
+            return synchronized(boxNavLock) {
+                boxNavConsumedDownKeys.remove(keyCode)
+            }
+        }
+        val action = if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
+        return handleBoxNavKeyEvent(KeyEvent(action, keyCode))
+    }
+
+    private fun handleBoxNavKeyEvent(event: KeyEvent): Boolean {
+        val kc = event.keyCode
+        if (event.action == KeyEvent.ACTION_UP) {
+            return synchronized(boxNavLock) {
+                boxNavConsumedDownKeys.remove(kc)
+            }
+        }
+        if (!boxNavModeActive || !isCursorControlKey(kc)) return false
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+
+        synchronized(boxNavLock) { boxNavConsumedDownKeys.add(kc) }
+
+        when (kc) {
+            KeyEvent.KEYCODE_BACK -> {
+                if (event.repeatCount == 0) {
+                    setBoxNavMode(false)
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if (event.repeatCount == 0) {
+                    mainHandler.post {
+                        val (screenW, screenH) = getFullScreenSize()
+                        val live = collectLiveInteractiveBoxes()
+                        val cur = synchronized(boxNavLock) { boxNavCurrentBox }
+                            ?: AndroidUiElementEngine.pickInitialFocusBox(live, screenW, screenH)
+                        if (cur != null) {
+                            synchronized(boxNavLock) { boxNavCurrentBox = cur }
+                            boxNavClickPulseUntilMs = SystemClock.uptimeMillis() + 220L
+                            boxNavOverlayView?.invalidate()
+                            Log.d("10RemoteHub", "boxNav click '${cur.displayTitle()}' at (${cur.centerX}, ${cur.centerY})")
+                            performTapAtPixels(cur.centerX, cur.centerY)
+                            mainHandler.postDelayed({
+                                if (boxNavModeActive) refreshBoxNavFocusInternal(keepCurrentRegion = false)
+                            }, 360L)
+                        }
+                    }
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (event.repeatCount == 0 || event.repeatCount % 3 == 0) {
+                    val dir = when (kc) {
+                        KeyEvent.KEYCODE_DPAD_UP -> NavDirection.UP
+                        KeyEvent.KEYCODE_DPAD_DOWN -> NavDirection.DOWN
+                        KeyEvent.KEYCODE_DPAD_LEFT -> NavDirection.LEFT
+                        else -> NavDirection.RIGHT
+                    }
+                    mainHandler.post {
+                        stepBoxNavInDirectionInternal(dir)
+                    }
+                }
+                return true
+            }
+            else -> return false
+        }
+    }
+
+    private fun stepBoxNavInDirectionInternal(dir: NavDirection) {
+        if (!boxNavModeActive) return
+        val (screenW, screenH) = getFullScreenSize()
+        val live = collectLiveInteractiveBoxes()
+        if (live.isEmpty()) {
+            boxNavHintView?.text = formatBoxNavHintText(null, 0)
+            boxNavOverlayView?.invalidate()
+            return
+        }
+        val prev = synchronized(boxNavLock) { boxNavCurrentBox }
+        val anchoredCurrent = if (prev != null) {
+            live.minByOrNull { b ->
+                kotlin.math.hypot((b.centerX - prev.centerX).toDouble(), (b.centerY - prev.centerY).toDouble())
+            } ?: live.first()
+        } else {
+            AndroidUiElementEngine.pickInitialFocusBox(live, screenW, screenH) ?: live.first()
+        }
+
+        val next = if (prev == null) {
+            anchoredCurrent
+        } else {
+            AndroidUiElementEngine.findNextBoxInDirection(anchoredCurrent, live, dir)
+        }
+
+        val shouldScrollFeedFirst = (dir == NavDirection.DOWN || dir == NavDirection.UP) &&
+            anchoredCurrent.insideScrollable &&
+            (next == null || !next.insideScrollable)
+
+        if (next != null && !shouldScrollFeedFirst) {
+            Log.d("10RemoteHub", "boxNav step $dir from '${anchoredCurrent.displayTitle()}' -> '${next.displayTitle()}' total=${live.size}")
+            synchronized(boxNavLock) { boxNavCurrentBox = next }
+            boxNavHintView?.text = formatBoxNavHintText(next, live.size)
+            boxNavOverlayView?.invalidate()
+        } else if (dir == NavDirection.DOWN || dir == NavDirection.UP) {
+            // Reached bottom/top edge of visible scrollable cards -> auto-scroll half a screen and snap to newly revealed card!
+            val fallbackChromeBox = next
+            val anchorX = anchoredCurrent.centerX
+            val prevTitle = anchoredCurrent.displayTitle()
+            val prevTop = anchoredCurrent.top
+            val scrollUp = (dir == NavDirection.UP)
+            val startY = screenH * if (scrollUp) 0.34f else 0.72f
+            val endY = screenH * if (scrollUp) 0.72f else 0.34f
+            Log.d("10RemoteHub", "boxNav edge-scroll $dir from '$prevTitle'")
+            val path = Path().apply {
+                moveTo(screenW * 0.5f, startY)
+                lineTo(screenW * 0.5f, endY)
+            }
+            val stroke = GestureDescription.StrokeDescription(path, 0, 190)
+            dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+            mainHandler.postDelayed({
+                if (!boxNavModeActive) return@postDelayed
+                val afterBoxes = collectLiveInteractiveBoxes()
+                val afterScrollable = afterBoxes.filter { it.insideScrollable }
+                val sameUnmoved = afterScrollable.any {
+                    it.displayTitle() == prevTitle && kotlin.math.abs(it.top - prevTop) < dpToPx(18f)
+                }
+                val landed = if (sameUnmoved && fallbackChromeBox != null) {
+                    // Feed was already at scroll limit -> step out into top/bottom chrome bar!
+                    fallbackChromeBox
+                } else if (afterScrollable.isNotEmpty()) {
+                    val targetY = screenH * if (dir == NavDirection.DOWN) 0.56f else 0.38f
+                    afterScrollable
+                        .filterNot { it.displayTitle() == prevTitle }
+                        .ifEmpty { afterScrollable }
+                        .minByOrNull { b ->
+                            kotlin.math.abs(b.centerX - anchorX) * 1.4f + kotlin.math.abs(b.centerY - targetY)
+                        }
+                } else {
+                    fallbackChromeBox
+                }
+                if (landed != null) {
+                    Log.d("10RemoteHub", "boxNav edge-scroll landed -> '${landed.displayTitle()}'")
+                    synchronized(boxNavLock) { boxNavCurrentBox = landed }
+                    boxNavHintView?.text = formatBoxNavHintText(landed, afterBoxes.size)
+                    boxNavOverlayView?.invalidate()
+                }
+            }, 340L)
+        }
+    }
+
+    /**
+     * Ultra-low-latency (~10ms) in-target-process indexed lookup via `findAccessibilityNodeInfosByViewId`
+     * and `findAccessibilityNodeInfosByText` so pressing a remote button never walks 1000+ unrelated views.
+     */
+    private fun collectFastIndexedCandidates(
+        selector: UiElementSelector,
+        screenW: Int,
+        screenH: Int,
+    ): List<UiBoxCandidate> {
+        val hasViewId = selector.viewId.contains(":id/")
+        val hasSem = selector.semanticLabel.isNotBlank()
+        if (!hasViewId && !hasSem) return emptyList()
+
+        val roots = collectInteractiveWindowRoots(screenH)
+        if (roots.isEmpty()) return emptyList()
+
+        val hitNodes = ArrayList<AccessibilityNodeInfo>(16)
+        for (r in roots) {
+            if (hasViewId) {
+                runCatching { r.findAccessibilityNodeInfosByViewId(selector.viewId) }
+                    .getOrNull()
+                    ?.let { hitNodes.addAll(it) }
+            }
+            if (hasSem) {
+                runCatching { r.findAccessibilityNodeInfosByText(selector.semanticLabel) }
+                    .getOrNull()
+                    ?.let { hitNodes.addAll(it) }
+            }
+        }
+        if (hitNodes.isEmpty()) return emptyList()
+
+        val raw = ArrayList<UiBoxCandidate>(hitNodes.size)
+        var nextId = 1
+        for (hit in hitNodes) {
+            if (!hit.isVisibleToUser) continue
+            // Walk up at most 3 parent hops if the matched text node sits inside a clickable parent wrapper
+            var target: AccessibilityNodeInfo = hit
+            var hops = 0
+            while (hops < 3 && !(target.isClickable || target.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK })) {
+                val p = runCatching { target.parent }.getOrNull() ?: break
+                target = p
+                hops += 1
+            }
+            if (!target.isVisibleToUser) continue
+            val rect = Rect()
+            target.getBoundsInScreen(rect)
+            if (rect.right <= 2 || rect.bottom <= 2 || rect.left >= screenW - 2 || rect.top >= screenH - 2) continue
+            val clLeft = rect.left.coerceIn(0, screenW)
+            val clTop = rect.top.coerceIn(0, screenH)
+            val clRight = rect.right.coerceIn(0, screenW)
+            val clBottom = rect.bottom.coerceIn(0, screenH)
+            val rawLabel = extractSubtreeTextSummary(target, maxDepth = 2)
+            val sem = AndroidUiElementEngine.extractSemanticLabel(rawLabel)
+            val vid = extractFirstViewId(target, maxDepth = 1)
+            raw.add(
+                UiBoxCandidate(
+                    id = nextId++,
+                    packageName = target.packageName?.toString().orEmpty(),
+                    viewId = vid,
+                    className = target.className?.toString().orEmpty(),
+                    rawLabel = rawLabel,
+                    semanticLabel = sem,
+                    left = clLeft,
+                    top = clTop,
+                    right = clRight,
+                    bottom = clBottom,
+                    clickable = true,
+                )
+            )
+        }
+        return AndroidUiElementEngine.deduplicateInteractiveBoxes(raw, screenW, screenH, dpToPx(16f))
+    }
+
+    /**
+     * Dynamically locates a previously captured UI control in the current live accessibility tree
+     * (even if dynamic layout elements shifted its Y/X position!) and clicks its live center.
+     */
+    fun performClickUiElement(selectorJson: String): Boolean {
+        val t0 = SystemClock.uptimeMillis()
+        val selector = UiElementSelector.fromJsonOrNull(selectorJson) ?: return false
+        val (screenW, screenH) = getFullScreenSize()
+        val fastCandidates = collectFastIndexedCandidates(selector, screenW, screenH)
+        val matched = AndroidUiElementEngine.findBestMatchingUiElement(
+            selector = selector,
+            candidates = fastCandidates,
+            screenW = screenW,
+            screenH = screenH,
+        ) ?: AndroidUiElementEngine.findBestMatchingUiElement(
+            selector = selector,
+            candidates = collectLiveInteractiveBoxes(),
+            screenW = screenW,
+            screenH = screenH,
+        )
+        val elapsedMs = SystemClock.uptimeMillis() - t0
+        return if (matched != null) {
+            Log.d(
+                "10RemoteHub",
+                "performClickUiElement(${elapsedMs}ms) matched '${matched.displayTitle()}' viewId=${matched.viewId} at (${matched.centerX}, ${matched.centerY}) vs anchor (${selector.anchorNx * screenW}, ${selector.anchorNy * screenH})",
+            )
+            showTransientTargetFlash(matched)
+            performTapAtPixels(matched.centerX, matched.centerY)
+            true
+        } else {
+            Log.w("10RemoteHub", "performClickUiElement(${elapsedMs}ms) fallback to anchor (${selector.anchorNx}, ${selector.anchorNy})")
+            performTapNormalized(selector.anchorNx, selector.anchorNy)
+            false
+        }
+    }
+
+    private fun showTransientTargetFlash(box: UiBoxCandidate) {
+        mainHandler.post {
+            hideTargetFlashOverlayInternal()
+            val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return@post
+            val v = object : View(this) {
+                private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(16, 185, 129)
+                    style = Paint.Style.STROKE
+                    strokeWidth = dpToPx(3f).toFloat()
+                }
+                private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(45, 16, 185, 129)
+                    style = Paint.Style.FILL
+                }
+                override fun onDraw(canvas: Canvas) {
+                    val winLoc = IntArray(2)
+                    getLocationOnScreen(winLoc)
+                    val ox = winLoc[0].toFloat()
+                    val oy = winLoc[1].toFloat()
+                    val rf = RectF(
+                        box.left - ox,
+                        box.top - oy,
+                        box.right - ox,
+                        box.bottom - oy,
+                    )
+                    val r = dpToPx(10f).toFloat()
+                    canvas.drawRoundRect(rf, r, r, fill)
+                    canvas.drawRoundRect(rf, r, r, p)
+                }
+            }
+            val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                flags,
+                PixelFormat.TRANSLUCENT,
+            ).enableFullScreenCutoutLayout()
+            runCatching {
+                wm.addView(v, params)
+                targetFlashOverlayView = v
+            }
+            mainHandler.postDelayed({ hideTargetFlashOverlayInternal() }, 210L)
+        }
+    }
+
+    private fun hideTargetFlashOverlayInternal() {
+        val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        targetFlashOverlayView?.let { v -> runCatching { wm?.removeViewImmediate(v) } }
+        targetFlashOverlayView = null
+    }
+
+    /**
+     * Interactive cross-app UI Element Picker overlay:
+     * Stage 1 (Browse): User navigates freely to any app/screen and taps "识别当前屏按钮".
+     * Stage 2 (Pick): Highlights all detected universal accessibility controls as clickable boxes;
+     * tapping any box locks onto its semantic identity + viewId + region so future clicks track it dynamically!
+     */
+    fun showUiElementPickerOverlay(
+        startInBrowseMode: Boolean = true,
+        onConfirm: (UiElementSelector) -> Unit,
+        onCancel: () -> Unit,
+    ) {
+        mainHandler.post {
+            hidePointPickerOverlayInternal()
+            hideUiElementPickerOverlayInternal()
+            val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: run {
+                onCancel()
+                return@post
+            }
+            val (screenW, screenH) = getFullScreenSize()
+            var isCapturing = !startInBrowseMode
+            var detectedBoxes: List<UiBoxCandidate> = emptyList()
+            var selectedBox: UiBoxCandidate? = null
+
+            val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+
+            val canvasParams = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                baseFlags,
+                PixelFormat.TRANSLUCENT,
+            ).enableFullScreenCutoutLayout().apply {
+                gravity = Gravity.TOP or Gravity.START
+            }
+
+            val captureCanvas = object : View(this) {
+                private val scrimPaint = Paint().apply {
+                    color = Color.argb(38, 15, 23, 42)
+                }
+                private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(215, 10, 132, 255)
+                    style = Paint.Style.STROKE
+                    strokeWidth = dpToPx(1.8f).toFloat()
+                    pathEffect = DashPathEffect(floatArrayOf(dpToPx(6f).toFloat(), dpToPx(4f).toFloat()), 0f)
+                }
+                private val boxFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(22, 10, 132, 255)
+                    style = Paint.Style.FILL
+                }
+                private val selectedBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(16, 185, 129)
+                    style = Paint.Style.STROKE
+                    strokeWidth = dpToPx(3.2f).toFloat()
+                }
+                private val selectedFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(54, 16, 185, 129)
+                    style = Paint.Style.FILL
+                }
+                private val tagBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(228, 15, 23, 42)
+                    style = Paint.Style.FILL
+                }
+                private val selectedTagBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(5, 150, 105)
+                    style = Paint.Style.FILL
+                }
+                private val tagTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 10f, resources.displayMetrics)
+                    typeface = Typeface.DEFAULT_BOLD
+                }
+
+                override fun onDraw(canvas: Canvas) {
+                    val winLoc = IntArray(2)
+                    getLocationOnScreen(winLoc)
+                    val ox = winLoc[0].toFloat()
+                    val oy = winLoc[1].toFloat()
+                    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrimPaint)
+                    val r = dpToPx(8f).toFloat()
+                    for (b in detectedBoxes) {
+                        val isSel = selectedBox?.id == b.id
+                        val bl = b.left - ox
+                        val bt = b.top - oy
+                        val br = b.right - ox
+                        val bb = b.bottom - oy
+                        val rf = RectF(bl, bt, br, bb)
+                        canvas.drawRoundRect(rf, r, r, if (isSel) selectedFillPaint else boxFillPaint)
+                        canvas.drawRoundRect(rf, r, r, if (isSel) selectedBorderPaint else boxPaint)
+
+                        val title = b.displayTitle()
+                        if (isSel || (b.semanticLabel.isNotBlank() && b.width >= dpToPx(32f))) {
+                            val tw = tagTextPaint.measureText(title)
+                            val padH = dpToPx(5f).toFloat()
+                            val tagH = dpToPx(16f).toFloat()
+                            val tagLeft = bl.coerceIn(4f, (width - tw - padH * 2f - 4f).coerceAtLeast(4f))
+                            val tagTop = (if (bt > tagH + 6f) bt - tagH - 2f else bt + 2f)
+                            val tagRect = RectF(tagLeft, tagTop, tagLeft + tw + padH * 2f, tagTop + tagH)
+                            canvas.drawRoundRect(tagRect, dpToPx(5f).toFloat(), dpToPx(5f).toFloat(), if (isSel) selectedTagBgPaint else tagBgPaint)
+                            val fm = tagTextPaint.fontMetrics
+                            val ty = tagTop + (tagH - (fm.descent - fm.ascent)) / 2f - fm.ascent
+                            canvas.drawText(title, tagLeft + padH, ty, tagTextPaint)
+                        }
+                    }
+                }
+            }
+
+            val bar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dpToPx(13f), dpToPx(8f), dpToPx(10f), dpToPx(8f))
+                elevation = dpToPx(16f).toFloat()
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(
+                        Color.argb(248, 255, 255, 255),
+                        Color.argb(250, 244, 247, 252),
+                    ),
+                ).apply {
+                    cornerRadius = dpToPx(99f).toFloat()
+                    setStroke(dpToPx(1f), Color.argb(45, 15, 23, 42))
+                }
+            }
+
+            val barParams = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                baseFlags,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                y = dpToPx(54f)
+            }
+
+            val tipTv = TextView(this).apply {
+                setTextColor(Color.rgb(15, 23, 42))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTypeface(null, Typeface.BOLD)
+                setPadding(0, 0, dpToPx(8f), 0)
+            }
+            val toggleModeBtn = TextView(this).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dpToPx(11f), dpToPx(6f), dpToPx(11f), dpToPx(6f))
+            }
+            val cancelBtn = TextView(this).apply {
+                text = "取消"
+                setTextColor(Color.rgb(100, 116, 139))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(dpToPx(8f), dpToPx(6f), dpToPx(8f), dpToPx(6f))
+                setOnClickListener {
+                    hideUiElementPickerOverlayInternal()
+                    onCancel()
+                }
+            }
+            val okBtn = TextView(this).apply {
+                text = "确定"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dpToPx(12f), dpToPx(6f), dpToPx(12f), dpToPx(6f))
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(5, 150, 105))
+                    cornerRadius = dpToPx(99f).toFloat()
+                }
+                setOnClickListener {
+                    val chosen = selectedBox ?: return@setOnClickListener
+                    val selector = UiElementSelector.fromCandidate(chosen, screenW, screenH)
+                    hideUiElementPickerOverlayInternal()
+                    onConfirm(selector)
+                }
+            }
+
+            fun syncPickerUi() {
+                if (!isCapturing) {
+                    tipTv.text = "① 先打开目标界面"
+                    toggleModeBtn.text = "框出屏幕按钮"
+                    toggleModeBtn.setTextColor(Color.WHITE)
+                    toggleModeBtn.background = GradientDrawable().apply {
+                        setColor(Color.rgb(10, 132, 255))
+                        cornerRadius = dpToPx(99f).toFloat()
+                    }
+                    okBtn.visibility = View.GONE
+                    if (uiElementPickerCanvasView != null) {
+                        runCatching { wm.removeViewImmediate(captureCanvas) }
+                        uiElementPickerCanvasView = null
+                    }
+                } else {
+                    if (uiElementPickerCanvasView != null) {
+                        runCatching { wm.removeViewImmediate(captureCanvas) }
+                        uiElementPickerCanvasView = null
+                    }
+                    // Scan live boxes BEFORE attaching the full-screen touch canvas so underlying windows are read cleanly!
+                    detectedBoxes = collectLiveInteractiveBoxes()
+                    selectedBox = null
+                    tipTv.text = if (detectedBoxes.isEmpty()) "未检出控件框" else "② 点选蓝框(${detectedBoxes.size})"
+                    toggleModeBtn.text = "继续翻页"
+                    toggleModeBtn.setTextColor(Color.rgb(15, 23, 42))
+                    toggleModeBtn.background = GradientDrawable().apply {
+                        setColor(Color.argb(24, 15, 23, 42))
+                        cornerRadius = dpToPx(99f).toFloat()
+                    }
+                    okBtn.visibility = View.GONE
+                    runCatching {
+                        wm.removeViewImmediate(bar)
+                        wm.addView(captureCanvas, canvasParams)
+                        wm.addView(bar, barParams)
+                        uiElementPickerCanvasView = captureCanvas
+                    }
+                    captureCanvas.invalidate()
+                }
+            }
+
+            captureCanvas.setOnTouchListener { _, ev ->
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                    val hit = AndroidUiElementEngine.pickBoxAtPoint(
+                        boxes = detectedBoxes,
+                        tapX = ev.rawX,
+                        tapY = ev.rawY,
+                        maxSnapPx = dpToPx(38f).toFloat(),
+                    )
+                    if (hit != null) {
+                        selectedBox = hit
+                        tipTv.text = "已选：${hit.displayTitle()}"
+                        okBtn.visibility = View.VISIBLE
+                        captureCanvas.invalidate()
+                    }
+                }
+                true
+            }
+
+            var dragBarStartY = 0
+            var dragTouchStartRawY = 0f
+            tipTv.setOnTouchListener { _, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        dragBarStartY = barParams.y
+                        dragTouchStartRawY = ev.rawY
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        barParams.y = (dragBarStartY + (ev.rawY - dragTouchStartRawY).toInt())
+                            .coerceIn(dpToPx(32f), screenH - dpToPx(120f))
+                        runCatching { wm.updateViewLayout(bar, barParams) }
+                        true
+                    }
+                    else -> true
+                }
+            }
+
+            toggleModeBtn.setOnClickListener {
+                isCapturing = !isCapturing
+                syncPickerUi()
+            }
+
+            bar.addView(tipTv)
+            bar.addView(toggleModeBtn)
+            bar.addView(
+                okBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { marginStart = dpToPx(6f) },
+            )
+            bar.addView(cancelBtn)
+
+            runCatching {
+                wm.addView(bar, barParams)
+                uiElementPickerBarView = bar
+                syncPickerUi()
+            }.onFailure {
+                hideUiElementPickerOverlayInternal()
+                onCancel()
+            }
+        }
+    }
+
+    fun hideUiElementPickerOverlay() {
+        mainHandler.post { hideUiElementPickerOverlayInternal() }
+    }
+
+    private fun hideUiElementPickerOverlayInternal() {
+        val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        uiElementPickerCanvasView?.let { v -> runCatching { wm?.removeViewImmediate(v) } }
+        uiElementPickerBarView?.let { v -> runCatching { wm?.removeViewImmediate(v) } }
+        uiElementPickerCanvasView = null
+        uiElementPickerBarView = null
     }
 }
