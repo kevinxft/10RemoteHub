@@ -349,11 +349,14 @@ function hex4(n: number): string {
 
 // -- capability boundaries & AI help ----------------------------------------------
 
+// Regenerated at every release from v1/SKILL*.md (v1/scripts/make_ai_guide.py), stamped with the version.
 export const SKILL_URL =
-  "https://raw.githubusercontent.com/yizhixiaoheigou/10RemoteHub/main/SKILL.md";
+  "https://raw.githubusercontent.com/yizhixiaoheigou/10RemoteHub/main/AI-GUIDE.md";
 
 export const SKILL_EN_URL =
-  "https://raw.githubusercontent.com/yizhixiaoheigou/10RemoteHub/main/v1/SKILL.en.md";
+  "https://raw.githubusercontent.com/yizhixiaoheigou/10RemoteHub/main/AI-GUIDE.en.md";
+
+const MIRROR = "https://gh-proxy.com/";
 
 export type BoundaryCase =
   | "private_usb"
@@ -835,13 +838,13 @@ export function aiRequest(opts: {
   const lines: string[] = isEn
     ? [
         `I'm using 10RemoteHub (${opts.version}, open-source remote mapper) to add a remote and got stuck. Please help classify and troubleshoot it.`,
-        `If you have the local repo, read v1/SKILL.en.md (Section 4 to classify the remote, Section 5 for step-by-step checks) and v1/docs/REMOTE-TYPES.en.md; online reference: ${SKILL_EN_URL}.`,
+        `First read the latest 10RemoteHub AI guide in full and treat it as authoritative (not versions from memory or web search): ${SKILL_EN_URL} (mirror: ${MIRROR}${SKILL_EN_URL}). Section 4 classifies the remote; Section 5 has step-by-step checks. The stage notes and facts attached below take priority over its generic steps.`,
         "Rules: give me only one verifiable step at a time; never ask me to disable OS security; explain impact and ask consent before driver changes or packet captures; keep raw audio and captures local.",
         "",
       ]
     : [
         `我在用 10RemoteHub（${opts.version}，开源遥控器映射软件）添加一只遥控器，卡住了，请协助判断和适配。`,
-        `如有本地仓库，请优先阅读工作区 v1/SKILL.md（第 4 节判断遥控器类型、第 5 节逐步找出卡在哪一步）与 v1/docs/REMOTE-TYPES.md；若在线读取 ${SKILL_URL} 为旧版本，请以下方附带的阶段说明与事实为准。`,
+        `请先完整读取 10RemoteHub 最新 AI 说明并以它为准，不要用记忆或搜索到的旧版本：${SKILL_URL}（打不开用 ${MIRROR}${SKILL_URL}）。其中第 4 节判断遥控器类型、第 5 节逐步找出卡在哪一步；下方附带的阶段说明与事实优先于说明里的通用步骤。`,
         "规则：每次只给我一个能当场核对的步骤；不要让我关闭系统安全保护；替换驱动或抓取原始报文前先说明影响并征得我同意，只针对这只设备；原始音频和抓包留在我本机。",
         "",
       ];

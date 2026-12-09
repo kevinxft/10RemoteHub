@@ -44,7 +44,7 @@
 | Android 8.0+（64 位手机 / 平板） | `10RemoteHub-<版本>-android-arm64.apk` | 安装后按内置权限中心开启「无障碍服务」（按需开启悬浮窗、防后台冻结与九键输入法），即可在手机上连接蓝牙遥控器或 OTG 插 2.4G 接收器使用 |
 
 - 不确定 Mac 是哪种芯片：左上角苹果菜单 →「关于本机」，写「芯片 Apple M…」选 arm64，写「处理器 Intel…」选 x64。
-- 测试版安装包：Mac 包是项目自签名，没有经过 Apple 公证，被拦下时到「系统设置 → 隐私与安全性」点「仍要打开」；Windows 包未签名，出现 Windows 保护提示时点「更多信息 → 仍要运行」。
+- 安装包提示：Mac 包是项目自签名，没有经过 Apple 公证，被拦下时到「系统设置 → 隐私与安全性」点「仍要打开」；Windows 包未签名，出现 Windows 保护提示时点「更多信息 → 仍要运行」。
 - Windows 安装包内置原版标准 VB-CABLE（来源 [www.vb-cable.com](https://vb-audio.com/Cable/)）。VB-CABLE is a donationware, all participations are welcome. ——它是 VB-Audio 的捐赠软件，觉得好用可以去官网捐赠；在公司、学校等机构批量部署时，需按 VB-Audio 条款购买授权。
 
 ## 三步开始用
@@ -55,14 +55,23 @@
 
 ## 让 AI 带你装
 
-可以把下面这段交给 AI 助手：
+把下面这段整段发给豆包、DeepSeek、Kimi 等 AI 助手。说明文件随每次发布自动更新，AI 按链接读到的总是最新版；它回报的版本号和[发布页](https://github.com/yizhixiaoheigou/10RemoteHub/releases/latest)一致，就说明没读到旧说明。
 
 ```text
-请按 10RemoteHub 的 README 与 v1/SKILL.md，一步一步帮我安装和接入遥控器。
-先确认我的系统（macOS 芯片类型 / Windows 版本），再按 SKILL.md 第 4 节判断我的遥控器属于四类中的哪一类，按第 5 节一步步排查卡在哪。
+先打开并完整读取 10RemoteHub 最新的 AI 说明，以它为准，不要用你记忆里或搜索到的旧版本：
+https://raw.githubusercontent.com/yizhixiaoheigou/10RemoteHub/main/AI-GUIDE.md
+打不开就用国内备用地址：
+https://gh-proxy.com/https://raw.githubusercontent.com/yizhixiaoheigou/10RemoteHub/main/AI-GUIDE.md
+读完先告诉我说明开头写的版本号，再一步一步帮我安装和接入遥控器：先确认我的设备（macOS 芯片类型 / Windows 版本 / Android 手机），再按说明判断我的遥控器属于四类中的哪一类，一步步排查卡在哪。
 每次只给我一个能当场核对的步骤并等我反馈，不要假装执行。
 系统权限、管理员密码和安装器确认由我本人完成；不要关闭系统安全检查。
 不要收集或上传按键内容、语音、完整配置和个人路径。
+```
+
+能运行命令的 AI（Codex、Claude Code 等）开工前先执行下面这一行，拿到最新说明再动手：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yizhixiaoheigou/10RemoteHub/main/AI-GUIDE.md || curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/yizhixiaoheigou/10RemoteHub/main/AI-GUIDE.md
 ```
 
 ## 需要哪些权限
@@ -91,7 +100,7 @@
 
 ## 更新与卸载
 
-- **更新**：下载新版本安装包直接安装，配置自动保留；Windows 上已接管的接收器和蓝牙棒直连状态也会保留。
+- **更新**：电脑端在 App 里点「检查更新」即可一键下载安装；Android 版打开软件时会提醒新版本，「设置 → 关于与更新」也能手动检查（第一次需按系统提示允许「安装未知应用」）。安装前都会核对发布者签名和安装包哈希；国内直连 GitHub 下载慢时自动换备用下载线路（`1.0.0-rc.2` 起，更早的版本请到发布页手动下载一次）。也可以直接下载新安装包覆盖安装。配置自动保留；Windows 上已接管的接收器和蓝牙棒直连状态也会保留。
 - **卸载（Windows）**：在「设置 → 应用」里卸载 10RemoteHub，会还原接收器驱动、蓝牙棒和补键组件。VB-CABLE 不会随之卸载；不需要时从 VB-Audio 官网下载 VB-CABLE 安装程序，以管理员身份运行后点「Remove Driver」。
 - **卸载（macOS）**：App 里的卸载入口还没做好。需要时在终端运行源码里的 [`v1/apps/desktop/packaging/macos/uninstall_macos.sh`](v1/apps/desktop/packaging/macos/uninstall_macos.sh)：删除主程序、读取组件和虚拟麦克风（会让系统声音中断一两秒），默认保留配置，加 `--purge-config` 则把配置备份后移走。补键组件描述文件需另在「系统设置 → 通用 → 设备管理」里移除。
 
@@ -100,7 +109,7 @@
 - 不承诺「任何遥控器即插即用」：厂商私有接口的设备会停在「⚠️ 目前无法自动接入」，并给出可以尝试的办法和「复制给 AI 的求助」。
 - App 认不得语音格式的遥控器，只能用电脑麦克风说话。
 - Windows 上普通权限运行的 App 无法向管理员权限的前台窗口发送按键（系统限制）。
-- 测试版：Intel Mac 安装包还没有在 Intel Mac 上实机安装过；`620A:0407` 在 Windows 上未测。
+- 尚未实机验证：Intel Mac 安装包还没有在 Intel Mac 上实机安装过；`620A:0407` 在 Windows 上未测。
 - 不提供 Linux 安装包与 iOS 客户端；Android 版支持第 1–3 类遥控器（系统蓝牙连接及 2.4G USB OTG 接收器，不支持外接 USB 蓝牙棒直连第 4 类）。
 
 ## 开发

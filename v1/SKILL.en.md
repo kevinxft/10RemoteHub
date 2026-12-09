@@ -101,6 +101,15 @@ Work from Step 1 downward; ask the user to verify one observable thing per step 
    - `vmic take self_unmuted=… volume_restored=… held_others=… default_mic=…` (Windows): `self_unmuted>0` confirms the app automatically unmuted itself when an IME tried to mute CABLE Input; `default_mic=already_virtual_before_take` or `restore_failed` means the user should switch their Windows default mic back to their real microphone in Sound Settings.
 4. Still unclear on Windows → enable **Voice Settings → Save Remote Mic Recording**, speak once, and compare the two WAV files (audio fed into virtual mic vs. audio received at CABLE Output). Also use **Check Virtual Mic** to verify the virtual audio path directly.
 
+**⑥ Phone QR Remote**
+- Check `logs/phone-remote.log` (same folder): if "服务已启动，端口 N" shows N other than 8765, the original port was taken by another program and the app switched automatically — rescan the QR code on the phone.
+- "Connect to the computer to edit" in the desktop **Panel Config**: stop and restart the service on the **Scan to Connect** tab; no "服务已启动" line means the service did not start.
+- Text sent from the phone does not appear: a "收到文字 N 个字" line means it reached the computer — make sure the cursor is in a text field; no such line means the phone is not connected (same Wi-Fi, firewall rule).
+
+**⑦ Updates**
+- "Please download manually from the Releases page" or a download timeout: usually GitHub downloads are blocked or slow (e.g. mainland China). From `1.0.0-rc.2` the app switches to backup download lines automatically; for older versions, download the new installer once from Releases and install it over the old one (settings are kept).
+- Android: **Settings → About & Updates** for a manual check; the first install asks you to allow "Install unknown apps" for this app (Xiaomi shows an extra risk confirmation).
+
 ## 6. Protocol Extensions (Developer Reference Only)
 
 Wire protocol state machines live in `v1/crates/core/src/protocols.rs` (structural BLE voice protocol selection is in `select_ble_voice_protocol`), and verified protocol boundaries live in `BOUNDARIES` in `v1/apps/desktop/src/enrollment.ts`. Routine setup and troubleshooting do not need to read protocol source files.
